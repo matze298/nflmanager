@@ -1,0 +1,97 @@
+[project]
+name = "nfl_manager"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "click>=8.1,<9",
+  "pytest>=8",
+  "pytest-cov>=6",
+  "ruff>=0.11",
+  "ty>=0.0.113",
+  "prek>=0.5",
+  "import-linter>=2.17,<3",
+
+]
+
+
+
+[tool.uv]
+package = true
+default-groups = ["dev"]
+
+
+
+[tool.uv.audit]
+# Add vulnerability IDs here to exclude accepted findings from audit results.
+ignore = []
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["ALL"]
+preview = true
+ignore = [
+  "incorrect-blank-line-before-class",              # Google style does not require this blank line.
+  "multi-line-summary-second-line",                 # Google style places the summary first.
+  "missing-trailing-comma",                          # Ruff formatter owns trailing commas.
+  "single-line-implicit-string-concatenation",       # Avoid formatter conflicts.
+  "bad-quotes-inline-string",                        # Ruff formatter owns inline quote style.
+  "bad-quotes-multiline-string",                     # Ruff formatter owns multiline quote style.
+  "bad-quotes-docstring",                            # Ruff formatter owns docstring quote style.
+  "avoidable-escaped-quote",                         # Ruff formatter owns quote escaping.
+  "tab-indentation",                                 # Ruff formatter owns indentation.
+  "missing-copyright-notice",                        # No copyright policy is set for this project.
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["assert"]
+
+[tool.ty.rules]
+# Mirrors Astral's recommended strict configuration for migrations from mypy or pyright:
+# https://docs.astral.sh/ty/coming-from-mypy-or-pyright/
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "warn"
+unsound-return = "error"
+missing-direct-dependency = "error"
+
+[tool.ty.project-manager]
+project = "uv"
+
+[tool.importlinter]
+root_package = "nfl_manager"
+
+[[tool.importlinter.contracts]]
+name = "Package internals are acyclic"
+type = "acyclic_siblings"
+ancestors = ["nfl_manager"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+
+[tool.coverage.run]
+branch = true
+source = ["src/nfl_manager"]
+
+[tool.coverage.report]
+show_missing = true
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "nfl_manager"
+
+[project.scripts]
+"nflmanager" = "nfl_manager.cli:main"
