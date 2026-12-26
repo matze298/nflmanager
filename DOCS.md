@@ -5,9 +5,9 @@ Use this index to find the current behavior, supporting evidence or proposed wor
 | Question | Where to look |
 | --- | --- |
 | What works today? | [CLI](docs/app/cli.md), [schedule data](docs/app/schedule-data.md) and [setup](README.md) |
-| What do we know, and how certain is it? | [NFL sources](docs/research/nfl-data.md) and [roster audit](docs/research/rosters.md) |
+| What do we know, and how certain is it? | [NFL sources](docs/research/nfl-data.md), [roster audit](docs/research/rosters.md) and [opening evidence](docs/research/opening.md) |
 | What do we want to build? | [Vision](docs/plans/vision.md) and [proposed architecture](docs/plans/architecture.md) |
-| What should we implement next? | [Player identity and weekly rosters](docs/plans/rosters.md) · [Schedule follow-up](docs/plans/schedules.md) |
+| What should we implement next? | [Dated rosters](docs/plans/timeline.md) · [Cap ledger](docs/plans/cap-ledger.md) · [Schedule follow-up](docs/plans/schedules.md) |
 
 ## Writing rules
 
