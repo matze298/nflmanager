@@ -8,6 +8,7 @@ from typing import Annotated, NoReturn
 
 import typer
 
+from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
     ScheduleError,
     download_schedules,
@@ -20,7 +21,7 @@ from nfl_manager.data.schedules import (
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
 
 
-def _report_error(error: OSError | ScheduleError) -> NoReturn:
+def _report_error(error: OSError | ScheduleError | RosterError) -> NoReturn:
     """Print a command error and exit with a failure status.
 
     Raises:
@@ -95,3 +96,34 @@ def status(data_dir: Annotated[Path, typer.Option(help="Local data directory.")]
     except OSError as error:
         _report_error(error)
     typer.echo(json.dumps(snapshots, indent=2, sort_keys=True))
+
+
+rosters_app = typer.Typer(help="Download and validate weekly roster snapshots", no_args_is_help=True)
+
+
+@rosters_app.command("download")
+def rosters_download(
+    season: Annotated[int, typer.Option(help="Supported season, 2018 or 2026.")],
+    data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data"),
+) -> None:
+    """Download pinned player and roster sources and project Week 1."""
+    try:
+        result = download_roster(data_dir, season)
+    except (OSError, RosterError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@rosters_app.command("validate")
+def rosters_validate(
+    manifest: Annotated[Path, typer.Option(help="Path to a local roster manifest.")],
+) -> None:
+    """Verify cached source bytes and regenerate the Week 1 projection."""
+    try:
+        result = validate_manifest(manifest)
+    except (OSError, RosterError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+app.add_typer(rosters_app, name="rosters")

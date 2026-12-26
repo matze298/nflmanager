@@ -26,3 +26,32 @@ without a hard-coded size.
 The source does not prove when each schedule field was published. Current game
 times can include later changes. A snapshot is reproducible after retrieval, but
 it is not evidence of the original preseason fixture list.
+
+
+## Weekly rosters
+
+Week 1 observations include every source status. The projection preserves raw
+team and status codes, maps season aliases to a franchise ID, and resolves
+players only by exact GSIS ID. Missing and ambiguous matches stay visible.
+
+```console
+uv run nflmanager data rosters download --season 2026
+uv run nflmanager data rosters validate --manifest data/manifests/rosters/<manifest>.json
+```
+
+The importer verifies pinned source checksums before projection. It records
+effective and publication timestamps as unknown because these files do not
+provide per-row dates. Week 1 data is an observation file, not proof of an
+opening-day roster.
+
+The importer stores player and weekly roster Parquet inputs by digest under
+data/raw/players and data/raw/rosters. Its manifest records both source URLs
+and checksums. The JSON projection retains the source row index and original
+GSIS ID, and adds a stable `gsis:<id>` identity only for unique exact matches.
+It reports unmatched, missing, ambiguous, duplicate membership, multi-team,
+unknown team code and per-team status counts. Raiders OAK/LV and Rams LA/LAR
+map to stable franchise codes; Chargers LAC remain separate.
+
+These release files do not provide row-level effective or publication dates.
+The timestamps stay null, so these Week 1 observations cannot by themselves
+establish an opening roster or strict historical information set.
