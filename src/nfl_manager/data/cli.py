@@ -144,3 +144,16 @@ def timeline(
     except ValueError as error:
         _report_error(TimelineError(str(error)))
     typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("cap-ledger")
+def cap_ledger(
+    evidence: Annotated[Path, typer.Option(help="Local signing bonus and trade evidence JSON.")],
+    cutoff: Annotated[str, typer.Option(help="UTC cutoff timestamp with timezone.")],
+) -> None:
+    """Replay signing bonus charges through a dated trade cutoff."""
+    try:
+        result = replay_file(evidence, cutoff)
+    except (OSError, CapLedgerError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
