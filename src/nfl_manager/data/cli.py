@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -17,11 +18,12 @@ from nfl_manager.data.schedules import (
     validate_seasons,
     write_fixtures,
 )
+from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
 
 
-def _report_error(error: OSError | ScheduleError | RosterError) -> NoReturn:
+def _report_error(error: OSError | ScheduleError | RosterError | TimelineError) -> NoReturn:
     """Print a command error and exit with a failure status.
 
     Raises:
@@ -127,3 +129,18 @@ def rosters_validate(
 
 
 app.add_typer(rosters_app, name="rosters")
+
+
+@app.command("timeline")
+def timeline(
+    evidence: Annotated[Path, typer.Option(help="Local roster evidence JSON.")],
+    cutoff: Annotated[str, typer.Option(help="ISO timestamp with timezone.")],
+) -> None:
+    """Replay dated roster evidence through a historical cutoff."""
+    try:
+        result = replay_timeline(evidence, datetime.fromisoformat(cutoff))
+    except (OSError, TimelineError) as error:
+        _report_error(error)
+    except ValueError as error:
+        _report_error(TimelineError(str(error)))
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
