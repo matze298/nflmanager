@@ -10,6 +10,7 @@ from typing import Annotated, NoReturn
 import typer
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
+from nfl_manager.data.club_cap import ClubCapError, reconcile_file
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
     ScheduleError,
@@ -25,7 +26,7 @@ app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_he
 
 
 def _report_error(
-    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError,
+    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError | ClubCapError,
 ) -> NoReturn:
     """Print a command error and exit with a failure status.
 
@@ -160,5 +161,18 @@ def cap_ledger(
     try:
         result = replay_file(evidence, cutoff)
     except (OSError, CapLedgerError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("cap-report")
+def cap_report(
+    evidence: Annotated[Path, typer.Option(help="Local dated club cap evidence JSON.")],
+    cutoff: Annotated[str, typer.Option(help="UTC cutoff timestamp with timezone.")],
+) -> None:
+    """Reconcile a dated club ledger and report room when evidence is complete."""
+    try:
+        result = reconcile_file(evidence, cutoff)
+    except (OSError, ClubCapError) as error:
         _report_error(error)
     typer.echo(json.dumps(result, indent=2, sort_keys=True))

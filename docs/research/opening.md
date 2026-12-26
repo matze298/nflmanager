@@ -27,7 +27,4 @@ June 1 the current allocation stays and future allocations accelerate into
 the next league year. Special release designations and the final league year
 have separate rules.
 
-The offseason top 51 provision limits certain base salary charges until
-the first day of the regular playing season. Other charges can still count.
-The precise accounting transition at our midnight cutoff and the 2011 CBA
-rules for 2018 remain unverified. Keep both explicit in the ledger.
+See [club accounting](club-cap.md) for the 2026 transition. The 2018 rules still need separate verification.
