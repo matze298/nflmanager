@@ -55,3 +55,21 @@ map to stable franchise codes; Chargers LAC remain separate.
 These release files do not provide row-level effective or publication dates.
 The timestamps stay null, so these Week 1 observations cannot by themselves
 establish an opening roster or strict historical information set.
+
+
+## Dated roster evidence
+
+The timeline command replays a local JSON evidence file through an explicit
+cutoff. Records require stable event IDs, list IDs, effective and publication
+timestamps, source evidence, and a resolved player ID for changes. A baseline
+must declare whether it is complete. Untimed or late evidence is excluded and
+reported. Changes without a baseline remain gaps.
+
+```console
+uv run nflmanager data timeline --evidence data/evidence/seattle-2026.json --cutoff 2026-09-09T04:00:00Z
+```
+
+Record fields use `kind: baseline` with `players`, or a change `action`
+of `add`, `sign`, `claim`, `activate`, `remove`, `waive`, `release`,
+or `place_ir`. Dates with uncertainty can use `*_latest_utc`. The latest
+possible instant must be at or before the cutoff.
