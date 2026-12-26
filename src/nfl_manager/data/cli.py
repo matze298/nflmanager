@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
+from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
@@ -19,7 +20,6 @@ from nfl_manager.data.schedules import (
     validate_seasons,
     write_fixtures,
 )
-from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
 
