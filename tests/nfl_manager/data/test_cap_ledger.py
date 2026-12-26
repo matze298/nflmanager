@@ -1,6 +1,7 @@
 """Tests for dated signing bonus cap ledger replay."""
 
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
@@ -9,19 +10,41 @@ from nfl_manager.data.cap_ledger import CapLedgerError, replay
 
 def _evidence(date: str) -> dict[str, object]:
     return {
-        "bonuses": [{"bonus_id": "moore-2024", "player_id": "gsis:00-0031234",
-                     "paying_club": "CHI", "allocations": {"2024": 4_000_000, "2025": 4_000_000,
-                     "2026": 4_000_000, "2027": 4_000_000, "2028": 4_000_000},
-                     "trade_event_id": "trade-1"}],
-        "trades": [{"event_id": "trade-1", "player_id": "gsis:00-0031234",
-                    "effective_at_utc": f"{date}T12:00:00-04:00"}],
+        "bonuses": [
+            {
+                "bonus_id": "moore-2024",
+                "player_id": "gsis:00-0031234",
+                "paying_club": "CHI",
+                "allocations": {
+                    "2024": 4_000_000,
+                    "2025": 4_000_000,
+                    "2026": 4_000_000,
+                    "2027": 4_000_000,
+                    "2028": 4_000_000,
+                },
+                "trade_event_id": "trade-1",
+            }
+        ],
+        "trades": [
+            {
+                "event_id": "trade-1",
+                "player_id": "gsis:00-0031234",
+                "effective_at_utc": f"{date}T12:00:00-04:00",
+            }
+        ],
     }
 
 
 def _charges(result: dict[str, object]) -> dict[int, int]:
-    rows = result["rows"]
-    assert isinstance(rows, list)
-    return {row["league_year"]: row["amount_usd"] for row in rows if row["league_year"] >= 2026}
+    rows = cast("list[dict[str, object]]", result["rows"])
+    charges: dict[int, int] = {}
+    for row in rows:
+        year, amount = row["league_year"], row["amount_usd"]
+        assert isinstance(year, int)
+        assert isinstance(amount, int)
+        if year >= 2026:
+            charges[year] = amount
+    return charges
 
 
 def test_early_trade_accelerates_future_bonus_to_trade_year() -> None:
@@ -57,15 +80,17 @@ def test_future_trade_is_excluded_at_earlier_cutoff() -> None:
     result = replay(evidence, datetime(2025, 12, 31, tzinfo=UTC))
 
     # THEN scheduled allocations remain and the event is excluded
-    assert "trade-1" in result["excluded_trade_event_ids"]
+    assert "trade-1" in cast("list[str]", result["excluded_trade_event_ids"])
     assert _charges(result) == {}
-    assert len(result["rows"]) == 5
+    assert len(cast("list[dict[str, object]]", result["rows"])) == 5
 
 
 def test_unknown_trade_reference_fails_closed() -> None:
     # GIVEN bonus evidence with an unresolved event reference
     evidence = _evidence("2026-03-11")
-    evidence["bonuses"][0]["trade_event_id"] = "missing"  # type: ignore[index]
+    cast("list[dict[str, object]]", evidence["bonuses"])[0]["trade_event_id"] = (
+        "missing"
+    )
 
     # WHEN replayed
     # THEN malformed cross-references are rejected
