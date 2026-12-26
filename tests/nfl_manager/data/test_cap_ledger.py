@@ -81,7 +81,7 @@ def test_future_trade_is_excluded_at_earlier_cutoff() -> None:
 
     # THEN scheduled allocations remain and the event is excluded
     assert "trade-1" in cast("list[str]", result["excluded_trade_event_ids"])
-    assert _charges(result) == {}
+    assert _charges(result) == {2026: 4_000_000, 2027: 4_000_000, 2028: 4_000_000}
     assert len(cast("list[dict[str, object]]", result["rows"])) == 5
 
 
