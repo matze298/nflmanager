@@ -7,6 +7,9 @@ import pytest
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay
 
+START_YEAR = 2026
+SCHEDULED_ROWS_THROUGH_2028 = 5
+
 
 def _evidence(date: str) -> dict[str, object]:
     return {
@@ -42,12 +45,13 @@ def _charges(result: dict[str, object]) -> dict[int, int]:
         year, amount = row["league_year"], row["amount_usd"]
         assert isinstance(year, int)
         assert isinstance(amount, int)
-        if year >= 2026:
+        if year >= START_YEAR:
             charges[year] = amount
     return charges
 
 
 def test_early_trade_accelerates_future_bonus_to_trade_year() -> None:
+    """Keep all remaining bonus allocations with the old club in March."""
     # GIVEN an allocated signing bonus and a March trade
     evidence = _evidence("2026-03-11")
 
@@ -59,6 +63,7 @@ def test_early_trade_accelerates_future_bonus_to_trade_year() -> None:
 
 
 def test_june_first_is_early_and_june_second_moves_future_charge() -> None:
+    """Apply the CBA acceleration boundary around June 1."""
     # GIVEN trades on the two sides of the CBA date boundary
     early = _evidence("2026-06-01")
     late = _evidence("2026-06-02")
@@ -73,6 +78,7 @@ def test_june_first_is_early_and_june_second_moves_future_charge() -> None:
 
 
 def test_future_trade_is_excluded_at_earlier_cutoff() -> None:
+    """Preserve scheduled allocations before the trade becomes effective."""
     # GIVEN a trade later than the information cutoff
     evidence = _evidence("2026-03-11")
 
@@ -82,15 +88,14 @@ def test_future_trade_is_excluded_at_earlier_cutoff() -> None:
     # THEN scheduled allocations remain and the event is excluded
     assert "trade-1" in cast("list[str]", result["excluded_trade_event_ids"])
     assert _charges(result) == {2026: 4_000_000, 2027: 4_000_000, 2028: 4_000_000}
-    assert len(cast("list[dict[str, object]]", result["rows"])) == 5
+    assert len(cast("list[dict[str, object]]", result["rows"])) == SCHEDULED_ROWS_THROUGH_2028
 
 
 def test_unknown_trade_reference_fails_closed() -> None:
+    """Reject bonuses that reference missing trade evidence."""
     # GIVEN bonus evidence with an unresolved event reference
     evidence = _evidence("2026-03-11")
-    cast("list[dict[str, object]]", evidence["bonuses"])[0]["trade_event_id"] = (
-        "missing"
-    )
+    cast("list[dict[str, object]]", evidence["bonuses"])[0]["trade_event_id"] = "missing"
 
     # WHEN replayed
     # THEN malformed cross-references are rejected
