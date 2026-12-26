@@ -1,9 +1,19 @@
 # NFL data coverage and limits
 
-Publisher documentation supports a historical replay. Exact opening rosters and
-cap balances remain unverified for both 2018 and 2026. We have not profiled
-season files. The [evaluation design](../plans/architecture.md) distinguishes
+Publisher documentation supports a historical replay. The first schedule importer
+uses the public nflverse CSV. Exact opening rosters and cap balances remain
+unverified for both 2018 and 2026. We have not profiled all season files. The [evaluation design](../plans/architecture.md) distinguishes
 forecast inputs from estimates.
+
+## First schedule snapshot check
+
+On 2026-12-26, the public [nflverse schedule CSV](https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv)
+was downloaded and parsed with SHA-256
+`16f793eb4aa8b251dd50bb451ac44e5a5150e09ebdef6a11f00c31cfd817a94b`.
+It contains 256 regular-season games for 2018 and 272 for 2026, with 32 teams
+playing 16 and 17 games per team, respectively. This confirms file structure and
+season counts. The current snapshot does not establish when its fixture fields
+were first published.
 
 ## What was known on opening day?
 

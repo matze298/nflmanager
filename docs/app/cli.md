@@ -1,9 +1,10 @@
 # Command-line interface
 
-The installed package provides help and version information. Data downloads,
-roster management and game simulation are still [planned](../plans/vision.md).
+The installed package provides help and version information. Schedule downloads,
+validation and status are available through the [data commands](schedule-data.md).
+Roster management and game simulation remain planned in the [product vision](../plans/vision.md).
 
-After [setup](../../README.md), run these commands from the repository root.
+Run commands from the repository root after [setup](../../README.md).
 
 | Command | Result |
 | --- | --- |
