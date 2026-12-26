@@ -1,25 +1,37 @@
-# Attribute annual cap charges
+# Reconcile one 2026 club ledger
 
-Build after the [roster timeline](timeline.md). Start with a read-only
-2026 ledger for one trade. Use the [CBA findings](../research/opening.md)
-and [contract coverage](../research/rosters.md#contract-coverage).
+The [bonus ledger](../app/cap-ledger.md) already handles ordinary trade
+acceleration. Its cutoff checks trade effectiveness only. Add a read-only
+Seattle report using the [opening evidence](../research/club-cap.md).
+Start with explicit regular season charges in local JSON. Defer offseason
+ranking, special releases and 2018 rules.
 
-Record one signed integer USD amount per club, league year, contract
-revision, player, component and triggering event. Attach source evidence
-and both timestamps. Apply the timeline cutoff before selecting revisions.
-Track cash separately. A published annual cap total is a reconciliation
-target and must never be added to its components.
+1. Record club, league year, phase, cutoff and source revision. Require
+   effective and publication times for charges, trades and adjustments.
+   Filter both times before choosing the latest effective revision of each
+   obligation. Quarantine unknown times and conflicting revisions.
+2. Keep signed integer USD by liable club, player, component, obligation
+   and triggering event. Retain the winning revision and source locator.
+   A correction replaces its predecessor. A new bonus has its own ID.
+   Preserve former-player charges. Keep cash and published totals separate.
+3. Sum known components by category. Report missing amounts, disputed
+   owners and uncovered categories with counts and reasons. Compute the
+   adjusted limit from base plus signed limit adjustments. Compare both
+   limit and salary with an independent statement for the same club, year,
+   phase and instant. Report each difference in USD.
+4. Return null room until coverage is complete, the phase is verified,
+   all conflicts are resolved and both differences are zero. Then compute
+   room as adjusted limit minus counted salary. Preserve negative results.
 
 ## Acceptance
 
-- Give the old club $2M of current and $4M of future unamortized bonus.
-  A June 1 trade charges it $6M this year. A June 2 trade charges it $2M
-  this year and $4M next year. The acquiring club takes $0 of that bonus.
-  Replace superseded future rows so each scenario totals $6M.
-- Keep conflicting club assignments and missing amounts unresolved. Report
-  known subtotals and unresolved counts. Preserve charges for former players.
-- Publish room only after verifying the accounting phase, applicable salary
-  rules, club adjustments and all liabilities against a dated club total.
-  Room equals adjusted club limit minus counted team salary.
-- Defer designated releases, final-year exceptions and 2018 accounting
-  until their rules have separate evidence and fixtures.
+- A later publication correcting an earlier salary changes only subsequent
+  reports. Shuffling or duplicating identical records leaves results unchanged.
+- For synthetic Seattle data, $301,200,000 plus $2,000,000 carryover minus
+  $200,000 in limit adjustments gives $303,000,000. Verified counted salary
+  of $300,000,000 gives $3,000,000 room. A $1 mismatch blocks publication.
+- A missing reserve amount keeps known subtotals visible. A conflicting
+  owner contributes to neither club until resolved. A published total adds
+  no charge. Reject the Pittsburgh projection as an opening benchmark.
+- At the real Seattle cutoff, expose the provisional phase and missing
+  statement. Keep room unknown while those gaps remain.
