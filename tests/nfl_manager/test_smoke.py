@@ -6,6 +6,8 @@ from importlib.metadata import version
 
 import pytest
 
+HELP_EXIT_CODE = 2
+
 
 @pytest.mark.parametrize("args", [[], ["--version"]])
 def test_cli(args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -18,7 +20,12 @@ def test_cli(args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
             runpy.run_module("nfl_manager", run_name="__main__")
         assert exit_info.value.code == 0
     else:
-        runpy.run_module("nfl_manager", run_name="__main__")
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_module("nfl_manager", run_name="__main__")
+        assert exit_info.value.code == HELP_EXIT_CODE
     # THEN the requested information is shown
-    expected = f"nflmanager {version('nfl-manager')}" if args else "usage: nflmanager"
-    assert capsys.readouterr().out.startswith(expected)
+    output = capsys.readouterr().out
+    if args:
+        assert output.startswith(f"nflmanager {version('nfl-manager')}")
+    else:
+        assert "NFL Manager simulation tools" in output

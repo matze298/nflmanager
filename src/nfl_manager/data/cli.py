@@ -1,0 +1,97 @@
+"""Typer commands for schedule data."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated, NoReturn
+
+import typer
+
+from nfl_manager.data.schedules import (
+    ScheduleError,
+    download_schedules,
+    list_snapshots,
+    read_snapshot,
+    validate_seasons,
+    write_fixtures,
+)
+
+app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
+
+
+def _report_error(error: OSError | ScheduleError) -> NoReturn:
+    """Print a command error and exit with a failure status.
+
+    Raises:
+        typer.Exit: The command failed.
+    """
+    typer.echo(f"Error: {error}", err=True)
+    raise typer.Exit(1) from error
+
+
+@app.command()
+def download(
+    seasons: Annotated[list[int], typer.Option(help="Regular seasons to validate and project.")],
+    data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data"),
+) -> None:
+    """Download, validate, and project selected schedule seasons."""
+    try:
+        snapshot = download_schedules(data_dir)
+        _, rows = read_snapshot(data_dir, snapshot.sha256)
+        summaries = validate_seasons(rows, seasons)
+        projections = {
+            str(season): str(write_fixtures(data_dir, snapshot.sha256, season, rows))
+            for season in dict.fromkeys(seasons)
+        }
+    except (OSError, ScheduleError) as error:
+        _report_error(error)
+    typer.echo(
+        json.dumps(
+            {
+                "snapshot_sha256": snapshot.sha256,
+                "manifest": str(snapshot.manifest_path),
+                "summaries": summaries,
+                "fixtures": projections,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+
+
+@app.command()
+def validate(
+    snapshot: Annotated[str, typer.Option(help="SHA-256 digest of a local snapshot.")],
+    seasons: Annotated[list[int], typer.Option(help="Regular seasons to validate and project.")],
+    data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data"),
+) -> None:
+    """Validate a pinned snapshot and regenerate selected fixture projections."""
+    try:
+        stored_snapshot, rows = read_snapshot(data_dir, snapshot)
+        summaries = validate_seasons(rows, seasons)
+        projections = {
+            str(season): str(write_fixtures(data_dir, snapshot, season, rows)) for season in dict.fromkeys(seasons)
+        }
+    except (OSError, ScheduleError) as error:
+        _report_error(error)
+    typer.echo(
+        json.dumps(
+            {
+                "snapshot_sha256": stored_snapshot.sha256,
+                "summaries": summaries,
+                "fixtures": projections,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command()
+def status(data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data")) -> None:
+    """Print verified local schedule manifests."""
+    try:
+        snapshots = list_snapshots(data_dir)
+    except OSError as error:
+        _report_error(error)
+    typer.echo(json.dumps(snapshots, indent=2, sort_keys=True))

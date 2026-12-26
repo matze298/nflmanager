@@ -2,11 +2,12 @@
 name = "nfl_manager"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+  "typer>=0.29.5,<0.30",
+]
 
 [dependency-groups]
 dev = [
-  "click>=8.1,<9",
   "pytest>=8",
   "pytest-cov>=6",
   "ruff>=0.11",

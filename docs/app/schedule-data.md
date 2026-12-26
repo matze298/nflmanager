@@ -8,9 +8,9 @@ license, checksum, byte count and source columns.
 Run commands from the repository root.
 
 ```console
-uv run nflmanager data download --seasons 2018 2026
+uv run nflmanager data download --seasons 2018 --seasons 2026
 uv run nflmanager data status
-uv run nflmanager data validate --snapshot <sha256> --seasons 2018 2026
+uv run nflmanager data validate --snapshot <sha256> --seasons 2018 --seasons 2026
 ```
 
 Raw snapshots live under data/raw/schedules. Manifests live under
