@@ -2,16 +2,13 @@
 
 ## Project context
 
-- Model NFL roster, financial and game decisions using the [architecture](docs/architecture.md).
+- Model NFL roster, financial and game decisions using the [architecture](docs/plans/architecture.md).
 - Keep simulation headless and random seeds explicit. Separate observations from hidden abilities.
 - Record data provenance and enforce historical cutoffs. Keep raw datasets out of Git.
 
-## Project structure and documentation
+## Documentation
 
-- Keep the repository-root `README.md` concise and useful to both users and developers: explain what the project does, how to install and use it, and how to work on it.
-- In workspace mode, put package-specific behavior and implementation details in that package's root-level `README.md`; link to it from the root README when useful.
-- Put importable code in `src/<package_name>/`. In workspace mode, each package lives at the repository root in `<package_name>/` and owns its `pyproject.toml`, source, matching test tree, and README.
-- Keep this file generic. Add only policies and architecture that are specific to this project.
+Follow [DOCS.md](DOCS.md). Keep package code in src/nfl_manager and tests in tests/nfl_manager.
 
 ## Development
 
@@ -28,7 +25,3 @@
 - Keep Import Linter contracts and workspace cycle checks aligned with the package structure and allowed dependency direction.
 - Keep generated artifacts, credentials, downloaded datasets, and private model files out of Git.
 - Do not merge template update PRs automatically; review their diff and run project checks first.
-
-## Local decisions
-
-Add project-specific architecture, testing, data, and deployment instructions here. Review this file when the project structure changes.

@@ -1,26 +1,21 @@
-# Historical NFL data and the 2018 opening state
+# NFL data coverage and limits
 
-Research proposal for the [simulation architecture](architecture.md). Coverage below
-comes from publisher documentation. No season files have been profiled yet. Verify
-actual years, columns, permissions and missingness before promoting any source.
+Publisher documentation supports a historical replay. Exact opening rosters and
+cap balances remain unverified for both 2018 and 2026. We have not profiled
+season files. The [evaluation design](../plans/architecture.md) distinguishes
+forecast inputs from estimates.
 
-## First decision
+## What was known on opening day?
 
-Start with one question. Can we reproduce the information a GM could use at the
-start of the 2018 regular season? Target midnight Eastern on September 6, immediately
+For 2026, look for dated roster cuts, waiver claims, contracts and schedule
+revisions. Preserve observed publication times. A file downloaded after kickoff
+may include later corrections. Compare [release schedules](https://nflreadr.nflverse.com/articles/nflverse_data_schedule.html)
+with each field's provenance.
+
+For the 2018 replay, use midnight Eastern on September 6, immediately
 after the offseason Top 51 period. This follows final cuts and the first waiver
 claims in the [NFL calendar](https://www.nfl.com/news/2018-2019-national-football-league-important-dates-0ap3000000937798).
 Hold out September 6 transactions with no reliable time.
-
-Maintain two views. A strict view admits only evidence available by the cutoff.
-A reconstructed view also allows documented estimates such as a Week 1 roster
-corrected with dated moves. Show the difference in player counts and cap exposure
-per team. Never use the reconstructed view to claim a leakage-free forecast.
-
-Use 2011–2017 as the initial research window where coverage permits. Freeze a
-baseline before evaluating 2018. Use 2018–2023 for replay diagnostics and reserve
-2024–2025 for final evaluation. Check file integrity across all years without
-tuning models on reserved outcomes.
 
 ## Source inventory
 
@@ -60,47 +55,15 @@ Use [2011 CBA Article 13](https://dickinsonlaw.psu.edu/assets/uploads/documents/
 for 2018 and version later rules separately. Audit [trades](https://www.nfl.com/transactions/league/trades/2018/9)
 for player movement. Verify pick compensation and retained obligations independently.
 
-## Data flow
+## Measuring the cap discrepancy
 
-1. **Acquire.** Store immutable source bytes by content digest under ignored
-   data/raw. Record source URL, provider revision when available, retrieval time
-   in UTC, license, byte count and checksum. Download to a temporary file and
-   publish only after validation. A refresh appends a revision. A pinned run
-   reads the original bytes offline or fails explicitly.
-2. **Normalize.** Write typed Parquet by dataset and season. Use Polars for
-   transformations and DuckDB for local cross-table audits when needed. Retain
-   original keys and link outputs to input digests and transformation version.
-   Reject missing required fields and report new optional fields.
-3. **Resolve identities.** Maintain internal player IDs with dated mappings to
-   GSIS, PFR, OTC and college IDs. Map pfr_player_id to the PFR namespace.
-   Keep unresolved prospects and ambiguous matches in the report. Never merge
-   on name alone. Map team codes by season to stable franchises across relocations.
-4. **Build dated views.** Track effective time, earliest evidenced availability
-   and retrieval separately. A backfilled row can describe an old event with
-   newer information. Enforce availability per field or source revision. Exclude
-   unknown publication times from strict features. Keep labels separate.
-   [Corrections and release timing](https://nflreadr.nflverse.com/articles/nflverse_data_schedule.html)
-   vary by feed. Pin the exact revisions used for every experiment.
-5. **Export.** Produce a local snapshot with cutoff, mode, input manifest,
-   mappings, exclusions and quality report. Only approved inputs enter the
-   simulation. Do not refresh simulated rosters from later seasons.
+For one club at one cutoff, use dollars throughout.
 
-## First implementation slice
+```text
+adjusted cap = league cap + carryover + net adjustments
+unexplained amount = adjusted cap − known charges − reported space
+```
 
-Limit the next PR to acquiring a schedule artifact and producing a reproducible
-manifest. Use a tiny synthetic fixture and a fake transport for offline tests.
-No player or finance abstractions are needed yet.
-
-- Confirm a repeat read of a pinned snapshot makes no network request.
-- Exercise interrupted downloads, corrupt cache entries, schema drift and an
-  upstream revision. The prior snapshot must remain reproducible.
-- Smoke-test a real 2018 schedule separately. Verify 32 teams, 256 regular-season
-  games, 16 per team, unique game IDs and no results in the fixture projection.
-  Report whether the historical publication time is evidenced.
-- Follow with play reconciliation by game, checking duplicate play keys,
-  administrative rows, nullified plays and final scores. Then audit roster
-  identities and contract coverage for all clubs.
-
-Before expanding to 2011–2025, publish a coverage report with row counts, absent
-partitions, unresolved joins, conflicting records and exclusions by reason. Review
-which questions the evidence can support before fitting player or financial models.
+A positive difference can indicate missing charges or mismatched dates. If
+reported space or adjustments are unavailable, the difference is unknown.
+A zero difference alone cannot establish that individual contracts are correct.

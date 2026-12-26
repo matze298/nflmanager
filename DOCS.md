@@ -1,0 +1,28 @@
+# Documentation guide
+
+Use this index to find the current behavior, supporting evidence or proposed work.
+
+| Question | Where to look |
+| --- | --- |
+| What works today? | [Application](docs/app/cli.md) and [setup](README.md) |
+| What do we know, and how certain is it? | [Research](docs/research/nfl-data.md) |
+| What do we want to build? | [Vision](docs/plans/vision.md) and [proposed architecture](docs/plans/architecture.md) |
+| What should we implement next? | [Schedule ingestion plan](docs/plans/schedules.md) |
+
+## Writing rules
+
+- Write concise, descriptive technical English for people and language models.
+  Give each page one purpose. State the answer or decision first.
+- Define unfamiliar terms, units, dates and assumptions. Use the same names
+  as the code. Give an example when two interpretations are plausible.
+- Use a formula for a precise relationship, a table for comparisons, a diagram
+  for a process or a plot for a pattern when it explains more than prose.
+  Define symbols, label axes and units, cite data and summarize the takeaway in text.
+- Keep one authoritative description of each fact. Link to it from other pages.
+
+## Updating docs
+
+Keep evidence and limitations in docs/research. Put proposals, decisions about
+future work and acceptance checks in docs/plans. Describe only shipped behavior
+in docs/app. When behavior changes, update the application docs in the same PR,
+remove completed steps from active plans and check links and examples.
