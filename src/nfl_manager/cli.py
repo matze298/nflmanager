@@ -1,12 +1,52 @@
 """Command-line entry point for NFL Manager."""
 
-from argparse import ArgumentParser
+from __future__ import annotations
+
 from importlib.metadata import version
+from typing import Annotated
+
+import typer
+
+from nfl_manager.data.cli import app as data_app
+
+app = typer.Typer(name="nflmanager", help="NFL Manager simulation tools", no_args_is_help=True)
+
+
+def _show_version(
+    value: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - Typer callbacks receive a boolean.
+) -> bool:
+    """Print the installed version when requested.
+
+    Returns:
+        The option value when no version was requested.
+
+    Raises:
+        typer.Exit: The installed version was printed.
+    """
+    if value:
+        typer.echo(f"nflmanager {version('nfl-manager')}")
+        raise typer.Exit
+    return value
+
+
+@app.callback()
+def root(
+    _version: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - Typer options use a boolean default.
+        bool,
+        typer.Option(
+            "--version",
+            callback=_show_version,
+            is_eager=True,
+            help="Show the installed version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Run NFL Manager data and simulation commands."""
+
+
+app.add_typer(data_app, name="data")
 
 
 def main() -> None:
-    """Display available commands or the installed version."""
-    parser = ArgumentParser(prog="nflmanager", description="NFL Manager simulation tools")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version('nfl-manager')}")
-    parser.parse_args()
-    parser.print_help()
+    """Run the command-line application."""
+    app()

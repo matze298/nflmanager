@@ -4,7 +4,7 @@ Use this index to find the current behavior, supporting evidence or proposed wor
 
 | Question | Where to look |
 | --- | --- |
-| What works today? | [Application](docs/app/cli.md) and [setup](README.md) |
+| What works today? | [CLI](docs/app/cli.md), [schedule data](docs/app/schedule-data.md) and [setup](README.md) |
 | What do we know, and how certain is it? | [Research](docs/research/nfl-data.md) |
 | What do we want to build? | [Vision](docs/plans/vision.md) and [proposed architecture](docs/plans/architecture.md) |
 | What should we implement next? | [Schedule ingestion plan](docs/plans/schedules.md) |
