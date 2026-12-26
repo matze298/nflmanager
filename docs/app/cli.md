@@ -10,3 +10,5 @@ Run commands from the repository root after [setup](../../README.md).
 | --- | --- |
 | `uv run nflmanager` or `uv run nflmanager --help` | Print usage and options. |
 | `uv run nflmanager --version` | Print the installed package version. |
+
+Signing bonus charge replay is documented in [cap-ledger.md](cap-ledger.md).

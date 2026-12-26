@@ -9,6 +9,7 @@ from typing import Annotated, NoReturn
 
 import typer
 
+from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
     ScheduleError,
@@ -23,7 +24,9 @@ from nfl_manager.data.timeline import TimelineError, replay_timeline
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
 
 
-def _report_error(error: OSError | ScheduleError | RosterError | TimelineError) -> NoReturn:
+def _report_error(
+    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError,
+) -> NoReturn:
     """Print a command error and exit with a failure status.
 
     Raises:
@@ -91,7 +94,9 @@ def validate(
 
 
 @app.command()
-def status(data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data")) -> None:
+def status(
+    data_dir: Annotated[Path, typer.Option(help="Local data directory.")] = Path("data"),
+) -> None:
     """Print verified local schedule manifests."""
     try:
         snapshots = list_snapshots(data_dir)
@@ -143,4 +148,17 @@ def timeline(
         _report_error(error)
     except ValueError as error:
         _report_error(TimelineError(str(error)))
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("cap-ledger")
+def cap_ledger(
+    evidence: Annotated[Path, typer.Option(help="Local signing bonus and trade evidence JSON.")],
+    cutoff: Annotated[str, typer.Option(help="UTC cutoff timestamp with timezone.")],
+) -> None:
+    """Replay signing bonus charges through a dated trade cutoff."""
+    try:
+        result = replay_file(evidence, cutoff)
+    except (OSError, CapLedgerError) as error:
+        _report_error(error)
     typer.echo(json.dumps(result, indent=2, sort_keys=True))

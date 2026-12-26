@@ -12,6 +12,8 @@ Follow [DOCS.md](DOCS.md). Keep package code in src/nfl_manager and tests in tes
 
 ## Development
 
+- Before committing or pushing, verify the checkout has the repository's `pyproject.toml` and lockfile and an installed pre-commit hook. If the supplied workspace is incomplete, restore a writable Git worktree from the repository remote or an available bundle, then fetch the current branch through an available connected source. Run the configured hooks and fix all failures. If a check depends on an external service that is unreachable, report the failure and confirm CI runs that check before pushing.
+
 - Use uv to manage the environment and dependencies. Update `pyproject.toml` first and use uv to update `uv.lock`; do not edit the lockfile by hand.
 - Use type hints, Ruff, and ty. Keep intentional Ruff and ty suppressions inline beside the affected code with a short reason; avoid broad ignores that hide unrelated findings.
 - Use Google-style docstrings for public functions and classes.
