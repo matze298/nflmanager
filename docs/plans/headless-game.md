@@ -6,7 +6,13 @@ converting, losing possession and scoring for each choice. Let a manager
 override the automated call. Defer player ratings and scheme effects until
 the league baseline works. See the [evidence and download](../research/play-outcomes.md).
 
-## 1. Audit before fitting
+## 1. Data audit implemented
+
+`nflmanager data pbp-audit` checks local schemas and game/play keys, counts
+eligible plays and compares selected totals with weekly player stats. It does
+not resolve the attempt and rushing differences in the research record.
+
+## 2. Audit before fitting
 
 Read the pinned Parquet files with DuckDB. For each regular season, check
 game IDs against the schedule, uniqueness of (game_id, play_id), missing
@@ -23,7 +29,7 @@ rush_attempt without a dropback for designed runs. Audit ambiguous flags
 against descriptions. Quarantine unresolved plays. A fourth-down call
 probability here is conditional on going for it.
 
-## 2. Compare two models on observed situations
+## 3. Compare two models on observed situations
 
 Use Python for fitting and sampling. Fit the automated dropback probability
 separately from the outcome distribution given the chosen call. The baseline
@@ -54,7 +60,7 @@ fourth and five the same gain gives the opponent possession. Keep complex
 returns and multiple changes of possession outside the first sampler and
 report their frequency. Stop unsupported transitions explicitly.
 
-## 3. Decide whether context helps
+## 4. Decide whether context helps
 
 Fit on 2010–2015. Select k separately for calls and outcomes from 10, 50,
 200 using pooled 2016 and 2017 errors, training through the previous year.
@@ -76,7 +82,7 @@ only if the paired 95% interval for its mean score minus baseline lies below
 zero. Report annual regressions and sparse groups. A win here supports
 single-play prediction only.
 
-## 4. Advance from snaps to games
+## 5. Advance from snaps to games
 
 First replay known transitions and simulate drives from observed starts.
 Then add penalty enforcement, clock stops and runoff, timeouts, end-of-half

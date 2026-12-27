@@ -27,12 +27,18 @@ for how inferred calls include penalty plays and treat scrambles.
 
 ## Acquire the plays
 
-On 2026-12-27 the [nflverse play release](https://github.com/nflverse/nflverse-data/releases/tag/pbp)
-listed all 14 development files for 2010–2023 (299 MB). The
-[checksums](pbp.sha256) come from GitHub release metadata. Local DNS
-blocked the payload download. Play counts, field coverage and predictive
-performance remain unmeasured. Weekly stats share the same provider and
-cannot independently certify play accuracy.
+The [nflverse play release](https://github.com/nflverse/nflverse-data/releases/tag/pbp)
+has 14 development files for 2010–2023 (299 MB). The [checksums](pbp.sha256)
+come from GitHub release metadata. The local audit found 3,631 regular-season
+games, 643,377 regular-season plays and 445,898 eligible scrimmage calls.
+Those included 271,936 dropbacks and 173,962 designed runs. It found no
+duplicate game/play keys or missing seasons. The 2017 weekly-stat comparison
+matched completions (10,856), passing yards (122,667), sacks (1,196) and
+interceptions (430). PBP attempt flags exceeded official attempts by 1,259.
+Rush attempts differed by 23 and rushing yards by 49. Keep these differences
+open until located by play and explained. Weekly stats share the same provider
+and cannot independently certify play accuracy. Predictive performance remains
+unmeasured.
 
 Run from the repository root in Bash. A checksum mismatch requires reviewing
 the upstream revision. The download time records when we obtained a file.
