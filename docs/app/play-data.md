@@ -11,8 +11,9 @@ uv run nflmanager data pbp-audit --source-dir data/raw/pbp --output data/derived
 ```
 
 The audit records a SHA-256 per season and lists missing seasons. When weekly
-player stats are present, it reports raw totals and differences for selected
-statistics. The pass-attempt flag has a different definition from official
-attempts, so do not read that difference as an error count. The audit does not
-establish that every play label is correct or reconcile play-level exceptions.
+player stats are present, it adjusts pass attempts for sacks and two-point
+plays, rush attempts for two-point runs, and rushing yards for laterals before
+comparing them with weekly totals. It records both source fields and adjusted
+differences. Aggregate agreement does not establish that every play label is
+correct.
 See the [research record](../research/play-outcomes.md).

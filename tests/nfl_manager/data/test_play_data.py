@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING, cast
 import duckdb
 import pytest
 
-from nfl_manager.data.play_data import PlayDataError, audit_directory
+from nfl_manager.data.play_data import PlayDataError, audit_directory, reconcile_season
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXPECTED_ELIGIBLE_PLAYS = 2
+EXPECTED_ELIGIBLE_PLAYS = 3
 
 
 def _play_file(path: Path, year: int, *, duplicate: bool = False) -> Path:
@@ -24,15 +24,213 @@ def _play_file(path: Path, year: int, *, duplicate: bool = False) -> Path:
            yardline_100 DOUBLE, game_seconds_remaining DOUBLE, score_differential INTEGER,
            qb_dropback INTEGER, rush_attempt INTEGER, no_play INTEGER, penalty INTEGER,
            play_deleted INTEGER, qb_spike INTEGER, qb_kneel INTEGER, yards_gained DOUBLE,
-           interception INTEGER, fumble_lost INTEGER, touchdown INTEGER, play_type VARCHAR
+           interception INTEGER, fumble_lost INTEGER, touchdown INTEGER, play_type VARCHAR,
+           pass_attempt INTEGER, sack INTEGER, two_point_attempt INTEGER,
+           rushing_yards DOUBLE, lateral_rushing_yards DOUBLE, complete_pass INTEGER,
+           passing_yards DOUBLE
         )"""
     )
     connection.executemany(
-        "INSERT INTO plays VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO plays VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            ("game", 1, year, "REG", "A", "B", 1, 1, 10, 70, 800, 0, 1, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, "pass"),
-            ("game", 2, year, "REG", "A", "B", 1, 2, 2, 62, 760, 0, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, "run"),
-            ("game", 3, year, "REG", "A", "B", 1, 3, 5, 58, 720, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, "no_play"),
+            (
+                "game",
+                1,
+                year,
+                "REG",
+                "A",
+                "B",
+                1,
+                1,
+                10,
+                70,
+                800,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                8,
+                0,
+                0,
+                0,
+                "pass",
+                1,
+                0,
+                0,
+                None,
+                None,
+                1,
+                0,
+            ),
+            (
+                "game",
+                2,
+                year,
+                "REG",
+                "A",
+                "B",
+                1,
+                2,
+                2,
+                62,
+                760,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                4,
+                0,
+                0,
+                0,
+                "run",
+                0,
+                0,
+                0,
+                4,
+                2,
+                0,
+                0,
+            ),
+            (
+                "game",
+                3,
+                year,
+                "REG",
+                "A",
+                "B",
+                1,
+                3,
+                5,
+                58,
+                720,
+                0,
+                0,
+                0,
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                "no_play",
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ),
+            (
+                "game",
+                4,
+                year,
+                "REG",
+                "A",
+                "B",
+                1,
+                1,
+                10,
+                70,
+                700,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                -7,
+                0,
+                0,
+                0,
+                "pass",
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ),
+            (
+                "game",
+                5,
+                year,
+                "REG",
+                "A",
+                "B",
+                4,
+                0,
+                0,
+                1,
+                20,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                "pass",
+                1,
+                0,
+                1,
+                None,
+                None,
+                0,
+                0,
+            ),
+            (
+                "game",
+                6,
+                year,
+                "REG",
+                "A",
+                "B",
+                4,
+                0,
+                0,
+                1,
+                10,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                "run",
+                0,
+                0,
+                1,
+                None,
+                None,
+                0,
+                0,
+            ),
         ],
     )
     if duplicate:
@@ -45,14 +243,14 @@ def _play_file(path: Path, year: int, *, duplicate: bool = False) -> Path:
 def test_audit_counts_dropbacks_runs_and_exclusions(tmp_path: Path) -> None:
     """The audit separates model calls and excludes penalty plays."""
     source = _play_file(tmp_path / "play_by_play_2017.parquet", 2017)
-    # GIVEN one dropback, one designed run and one penalized dropback
+    # GIVEN two dropbacks, one designed run and one penalized dropback
     # WHEN auditing the season file
     report = audit_directory(tmp_path, (2017,))
     # THEN only the clean regulation calls enter the first model
     totals = cast("dict[str, int]", report["totals"])
     seasons = cast("list[dict[str, object]]", report["seasons"])
     assert totals["eligible_scrimmage_plays"] == EXPECTED_ELIGIBLE_PLAYS
-    assert totals["eligible_dropbacks"] == 1
+    assert totals["eligible_dropbacks"] == 2
     assert totals["eligible_designed_runs"] == 1
     assert seasons[0]["source_sha256"]
     assert source.is_file()
@@ -66,3 +264,36 @@ def test_duplicate_game_play_keys_fail(tmp_path: Path) -> None:
     # THEN the duplicate key is reported
     with pytest.raises(PlayDataError, match="duplicate game/play keys"):
         audit_directory(tmp_path, (2017,))
+
+
+def test_reconciliation_adjusts_sacks_two_point_plays_and_laterals(tmp_path: Path) -> None:
+    """Align PBP counting fields with weekly official statistic definitions."""
+    source = _play_file(tmp_path / "play_by_play_2017.parquet", 2017)
+    stats_path = tmp_path / "weekly_stats.parquet"
+    connection = duckdb.connect()
+    connection.execute(
+        """CREATE TABLE stats (
+           season INTEGER, season_type VARCHAR, completions INTEGER, attempts INTEGER,
+           passing_yards INTEGER, passing_interceptions INTEGER, sacks_suffered INTEGER,
+           carries INTEGER, rushing_yards INTEGER
+        )"""
+    )
+    connection.execute("INSERT INTO stats VALUES (2017, 'REG', 1, 1, 0, 0, 1, 1, 6)")
+    connection.execute(f"COPY stats TO '{stats_path}' (FORMAT PARQUET)")
+    connection.close()
+
+    # GIVEN PBP flags include a sack and two-point plays, plus a lateral yard gain
+    # WHEN comparing PBP with weekly player statistics
+    report = reconcile_season(source, stats_path, 2017)
+    # THEN adjusted attempts, carries and rushing yards match the official totals
+    audit = cast("dict[str, dict[str, int]]", report)
+    assert audit["pass_attempts"]["play_by_play_flags"] == 3
+    assert audit["pass_attempts"]["sacks_in_flags"] == 1
+    assert audit["pass_attempts"]["two_point_attempts"] == 1
+    assert audit["pass_attempts"]["adjusted_play_by_play"] == 1
+    assert audit["pass_attempts"]["difference"] == 0
+    assert audit["rush_attempts"]["play_by_play_flags"] == 2
+    assert audit["rush_attempts"]["two_point_attempts"] == 1
+    assert audit["rush_attempts"]["difference"] == 0
+    assert audit["rushing_yards"]["lateral_rushing_yards"] == 2
+    assert audit["rushing_yards"]["difference"] == 0

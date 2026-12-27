@@ -32,13 +32,36 @@ has 14 development files for 2010–2023 (299 MB). The [checksums](pbp.sha256)
 come from GitHub release metadata. The local audit found 3,631 regular-season
 games, 643,377 regular-season plays and 445,898 eligible scrimmage calls.
 Those included 271,936 dropbacks and 173,962 designed runs. It found no
-duplicate game/play keys or missing seasons. The 2017 weekly-stat comparison
-matched completions (10,856), passing yards (122,667), sacks (1,196) and
-interceptions (430). PBP attempt flags exceeded official attempts by 1,259.
-Rush attempts differed by 23 and rushing yards by 49. Keep these differences
-open until located by play and explained. Weekly stats share the same provider
-and cannot independently certify play accuracy. Predictive performance remains
-unmeasured.
+duplicate game/play keys or missing seasons. Weekly player totals reconcile
+with the play data in all 14 seasons after aligning stat definitions.
+
+## Reconcile credited totals
+
+The PBP fields count events differently from official player totals:
+
+```text
+pass attempts = pass_attempt flags - sacks - two-point pass attempts
+carries = rush_attempt flags - two-point rush attempts
+rushing yards = rushing_yards + lateral_rushing_yards
+```
+
+Applying these adjustments makes attempts, carries and rushing yards match
+weekly player totals exactly in every season from 2010 through 2023. For 2017,
+the raw PBP totals were 18,747 pass flags, 13,776 rush flags and 56,123 rushing
+yards; the weekly totals were 17,488 attempts, 13,753 carries and 56,172 yards.
+The 1,259 pass-flag gap is 1,196 sacks plus 63 two-point pass attempts. The
+23 extra rush flags are two-point runs. The 49-yard rushing gap is lateral
+yardage: 32 yards on Alex Smith's aborted snap and recovery in Washington–Kansas
+City, and 17 yards lateraled to Mike Davis in Philadelphia–Seattle. The game
+books report Smith at 7 carries for 56 yards and Davis at 16 for 64 yards
+([Washington–Kansas City](https://www.huddle.org/wp-content/uploads/2017/12/GR-2017-16-KC.pdf),
+[Philadelphia–Seattle](https://www.huddle.org/wp-content/uploads/2017/12/gamebook_007.pdf));
+the [Seahawks recap](https://www.seahawks.com/news/by-the-numbers-seahawks-vs-eagles-201546)
+also confirms Davis's 64-yard game.
+
+This verifies aggregate accounting definitions, not every play label or source
+accuracy. The weekly stats and PBP are from the same provider. Predictive
+performance remains unmeasured.
 
 Run from the repository root in Bash. A checksum mismatch requires reviewing
 the upstream revision. The download time records when we obtained a file.

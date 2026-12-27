@@ -9,8 +9,9 @@ the league baseline works. See the [evidence and download](../research/play-outc
 ## 1. Data audit implemented
 
 `nflmanager data pbp-audit` checks local schemas and game/play keys, counts
-eligible plays and compares selected totals with weekly player stats. It does
-not resolve the attempt and rushing differences in the research record.
+eligible plays and compares selected totals with weekly player stats. It
+reports adjusted attempts, carries and rushing yards using their NFL stat
+definitions. Aggregate agreement does not independently certify play labels.
 
 ## 2. Audit before fitting
 

@@ -28,12 +28,18 @@ REQUIRED_COLUMNS = frozenset(
         "score_differential",
         "qb_dropback",
         "rush_attempt",
+        "pass_attempt",
+        "sack",
+        "two_point_attempt",
+        "complete_pass",
         "play_type",
         "penalty",
         "play_deleted",
         "qb_spike",
         "qb_kneel",
         "yards_gained",
+        "rushing_yards",
+        "lateral_rushing_yards",
         "interception",
         "fumble_lost",
         "touchdown",
@@ -122,7 +128,11 @@ def reconcile_season(path: Path, stats_path: Path, year: int) -> dict[str, objec
     """
     pbp = duckdb.execute(
         """SELECT sum(complete_pass), sum(sack), sum(interception), sum(passing_yards),
-                  sum(rush_attempt), sum(rushing_yards), sum(pass_attempt)
+                  sum(pass_attempt),
+                  sum(pass_attempt) FILTER (WHERE coalesce(two_point_attempt, 0) = 1),
+                  sum(rush_attempt),
+                  sum(rush_attempt) FILTER (WHERE coalesce(two_point_attempt, 0) = 1),
+                  sum(rushing_yards), sum(lateral_rushing_yards)
            FROM read_parquet(?) WHERE season_type = 'REG' AND season = ?""",
         [str(path), year],
     ).fetchall()[0]
@@ -132,18 +142,59 @@ def reconcile_season(path: Path, stats_path: Path, year: int) -> dict[str, objec
            FROM read_parquet(?) WHERE season = ? AND season_type = 'REG'""",
         [str(stats_path), year],
     ).fetchall()[0]
-    names = (
-        "completions",
-        "sacks",
-        "interceptions",
-        "passing_yards",
-        "rush_attempts",
-        "rushing_yards",
-        "pass_attempt_flag",
-    )
+    def value(item: int | float | None) -> int:
+        return 0 if item is None else int(item)
+
+    pass_flags = value(pbp[4])
+    two_point_passes = value(pbp[5])
+    pass_sacks = value(pbp[1])
+    rush_flags = value(pbp[6])
+    two_point_runs = value(pbp[7])
+    rushing_yards = value(pbp[8])
+    lateral_rushing_yards = value(pbp[9])
     return {
-        name: {"play_by_play": pbp[index], "weekly_players": stats[index], "difference": pbp[index] - stats[index]}
-        for index, name in enumerate(names)
+        "completions": {
+            "play_by_play": value(pbp[0]),
+            "weekly_players": value(stats[0]),
+            "difference": value(pbp[0]) - value(stats[0]),
+        },
+        "sacks": {
+            "play_by_play": pass_sacks,
+            "weekly_players": value(stats[1]),
+            "difference": pass_sacks - value(stats[1]),
+        },
+        "interceptions": {
+            "play_by_play": value(pbp[2]),
+            "weekly_players": value(stats[2]),
+            "difference": value(pbp[2]) - value(stats[2]),
+        },
+        "passing_yards": {
+            "play_by_play": value(pbp[3]),
+            "weekly_players": value(stats[3]),
+            "difference": value(pbp[3]) - value(stats[3]),
+        },
+        "pass_attempts": {
+            "play_by_play_flags": pass_flags,
+            "sacks_in_flags": pass_sacks,
+            "two_point_attempts": two_point_passes,
+            "adjusted_play_by_play": pass_flags - pass_sacks - two_point_passes,
+            "weekly_players": value(stats[6]),
+            "difference": pass_flags - pass_sacks - two_point_passes - value(stats[6]),
+        },
+        "rush_attempts": {
+            "play_by_play_flags": rush_flags,
+            "two_point_attempts": two_point_runs,
+            "adjusted_play_by_play": rush_flags - two_point_runs,
+            "weekly_players": value(stats[4]),
+            "difference": rush_flags - two_point_runs - value(stats[4]),
+        },
+        "rushing_yards": {
+            "play_by_play_rushing_yards": rushing_yards,
+            "lateral_rushing_yards": lateral_rushing_yards,
+            "adjusted_play_by_play": rushing_yards + lateral_rushing_yards,
+            "weekly_players": value(stats[5]),
+            "difference": rushing_yards + lateral_rushing_yards - value(stats[5]),
+        },
     }
 
 
