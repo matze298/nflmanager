@@ -184,9 +184,13 @@ def _comparison(
         return result
     effective = _time(raw.get("effective_at_utc"), "comparison.effective_at_utc")
     published = _time(raw.get("published_at_utc"), "comparison.published_at_utc")
-    if effective is None or published is None or effective > cutoff or published > cutoff:
+    if effective != cutoff or published is None or published > cutoff:
         return result
-    if raw.get("league_year") != expected["league_year"] or raw.get("phase") != expected["phase"]:
+    if (
+        raw.get("club") != expected["club"]
+        or raw.get("league_year") != expected["league_year"]
+        or raw.get("phase") != expected["phase"]
+    ):
         return result
     if not isinstance(raw.get("source_url"), str) or not raw["source_url"]:
         return result
@@ -196,6 +200,23 @@ def _comparison(
         raw.get("counted_salary_usd"), "comparison.counted_salary_usd"
     )
     return result
+
+
+def _phase_is_verified(document: dict[str, object], phase: str, cutoff: datetime) -> bool:
+    raw = document.get("phase_evidence")
+    if not isinstance(raw, dict) or raw.get("phase") != phase or raw.get("verified") is not True:
+        return False
+    effective = _time(raw.get("effective_at_utc"), "phase_evidence.effective_at_utc")
+    published = _time(raw.get("published_at_utc"), "phase_evidence.published_at_utc")
+    source = raw.get("source_url")
+    return (
+        effective is not None
+        and effective <= cutoff
+        and published is not None
+        and published <= cutoff
+        and isinstance(source, str)
+        and bool(source)
+    )
 
 
 def _coverage(document: dict[str, object], cutoff: datetime) -> tuple[list[str], list[dict[str, str]]]:
@@ -266,8 +287,11 @@ def reconcile(document: dict[str, object], cutoff: datetime) -> dict[str, object
     categories, rows, limit, salary = _totals(selected)
     missing, coverage_conflicts = _coverage(document, cutoff)
     unresolved.extend(coverage_conflicts)
-    comparison = _comparison(document.get("comparison"), {"league_year": year, "phase": phase}, cutoff, (limit, salary))
+    comparison = _comparison(
+        document.get("comparison"), {"club": club, "league_year": year, "phase": phase}, cutoff, (limit, salary)
+    )
     publishable = _room_is_verified(unresolved, missing, comparison)
+    publishable = publishable and _phase_is_verified(document, phase, cutoff)
     return {
         "schema_version": 1,
         "club": club,

@@ -32,9 +32,13 @@ publication times must be at or before that cutoff. The latest eligible
 effective revision wins. Equal-time conflicting revisions are unresolved and
 are excluded from totals. Identical duplicate event IDs are ignored.
 
-The document also contains `club`, `league_year`, `phase`, category `coverage`
-records and an independent `comparison` with `league_year`, `effective_at_utc`, `published_at_utc`, `phase`,
-`adjusted_limit_usd`, `counted_salary_usd` and `source_url`. Every required
+The document also contains `club`, `league_year`, `phase`, dated `phase_evidence`,
+category `coverage` records and an independent `comparison` with `club`,
+`league_year`, `effective_at_utc`, `published_at_utc` and `phase`. The comparison
+must be effective exactly at the report cutoff. Phase evidence must verify the
+phase by that cutoff.
+The comparison also supplies `adjusted_limit_usd`, `counted_salary_usd` and
+`source_url`. Every required
 category must have a dated coverage record. A missing event amount is retained
 as an unresolved reason. Coverage or comparison evidence after the cutoff is
 not used.
@@ -47,3 +51,5 @@ The report is an evidence reconciliation, not a projection. The current
 2026 Seattle opening evidence lacks a verified independent statement and
 complete category coverage, so its room remains unknown. See the [research
 record](../research/club-cap.md) and [implementation plan](../plans/cap-ledger.md).
+The [partial Seattle input](../../examples/club-cap/seattle-2026-opening.json)
+keeps unknown publication times and the missing comparison explicit.

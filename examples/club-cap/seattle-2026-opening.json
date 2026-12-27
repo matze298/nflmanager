@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "club": "SEA",
+  "league_year": 2026,
+  "phase": "regular_season",
+  "phase_evidence": {
+    "phase": "regular_season",
+    "verified": false,
+    "effective_at_utc": "2026-09-09T04:00:00Z",
+    "published_at_utc": null,
+    "source_url": "https://russellstreetreport.com/2026/07/24/baltimore-ravens-salary-cap/key-dates-deadlines-and-salary-cap-ramifications-as-training-camp-begins-2/"
+  },
+  "coverage": [],
+  "events": [
+    {
+      "event_id": "nfl-2026-base-limit",
+      "obligation_id": "nfl-2026-base-limit",
+      "league_year": 2026,
+      "club": "SEA",
+      "player_id": null,
+      "component": "league_limit",
+      "category": "base_limit",
+      "side": "limit",
+      "amount_usd": 301200000,
+      "effective_at_utc": "2026-03-11T20:00:00Z",
+      "published_at_utc": null,
+      "source_url": "https://www.nfl.com/news/nfl-announces-2026-salary-cap-set-at-301-2-million-per-team"
+    },
+    {
+      "event_id": "sea-2026-carryover",
+      "obligation_id": "sea-2026-carryover",
+      "league_year": 2026,
+      "club": "SEA",
+      "player_id": null,
+      "component": "carryover",
+      "category": "carryover",
+      "side": "limit",
+      "amount_usd": null,
+      "effective_at_utc": "2026-03-11T20:00:00Z",
+      "published_at_utc": null,
+      "source_url": "https://www.fieldgulls.com/seattle-seahawks-nfl-salary-cap/160088/where-seattle-seahawks-stand-2026-salary-cap"
+    }
+  ],
+  "comparison": null
+}

@@ -23,6 +23,13 @@ def _document(
         "club": "SEA",
         "league_year": 2026,
         "phase": "regular_season",
+        "phase_evidence": {
+            "phase": "regular_season",
+            "verified": True,
+            "effective_at_utc": "2026-09-09T04:00:00Z",
+            "published_at_utc": "2026-09-08T20:00:00-04:00",
+            "source_url": "https://example.test/phase-notice",
+        },
         "coverage": [
             {
                 "category": category,
@@ -91,6 +98,7 @@ def _document(
             },
         ],
         "comparison": {
+            "club": "SEA",
             "effective_at_utc": "2026-09-09T04:00:00Z",
             "published_at_utc": "2026-09-08T20:00:00-04:00",
             "phase": "regular_season",
@@ -163,7 +171,8 @@ def test_later_published_revision_changes_only_later_cutoffs() -> None:
     )
     events.append(corrected)
     document["comparison"] = {
-        "effective_at_utc": "2026-09-10T00:00:00Z",
+        "club": "SEA",
+        "effective_at_utc": "2026-09-11T00:00:00Z",
         "published_at_utc": "2026-09-11T00:00:00Z",
         "phase": "regular_season",
         "league_year": 2026,
@@ -230,3 +239,36 @@ def test_missing_amount_is_reported_without_counting_it() -> None:
     assert result["known_counted_salary_usd"] == 0
     assert result["room_usd"] is None
     assert {"event_id": "salary-2026", "reason": "missing_amount"} in cast("list[dict[str, str]]", result["unresolved"])
+
+
+def test_comparison_requires_same_club_and_instant() -> None:
+    """Reject a same-year statement from another club or an earlier instant."""
+    # GIVEN matching totals with a wrong club, then an earlier effective instant
+    document = _document()
+    comparison = cast("dict[str, object]", document["comparison"])
+    comparison["club"] = "PIT"
+
+    # WHEN each statement is reconciled
+    wrong_club = reconcile(document, datetime(2026, 9, 9, 4, tzinfo=UTC))
+    comparison["club"] = "SEA"
+    comparison["effective_at_utc"] = "2026-09-09T03:59:59Z"
+    old_instant = reconcile(document, datetime(2026, 9, 9, 4, tzinfo=UTC))
+
+    # THEN neither statement can support room
+    assert wrong_club["room_usd"] is None
+    assert old_instant["room_usd"] is None
+
+
+def test_unverified_phase_blocks_room() -> None:
+    """Require dated phase evidence before publishing room."""
+    # GIVEN complete totals and a provisional phase label
+    document = _document()
+    phase_evidence = cast("dict[str, object]", document["phase_evidence"])
+    phase_evidence["verified"] = False
+
+    # WHEN reconciled
+    result = reconcile(document, datetime(2026, 9, 9, 4, tzinfo=UTC))
+
+    # THEN numeric totals remain available but room is unknown
+    assert result["known_adjusted_limit_usd"] == EXPECTED_LIMIT_USD
+    assert result["room_usd"] is None
