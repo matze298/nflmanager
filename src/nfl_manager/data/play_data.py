@@ -142,7 +142,8 @@ def reconcile_season(path: Path, stats_path: Path, year: int) -> dict[str, objec
            FROM read_parquet(?) WHERE season = ? AND season_type = 'REG'""",
         [str(stats_path), year],
     ).fetchall()[0]
-    def value(item: int | float | None) -> int:
+
+    def value(item: float | None) -> int:
         return 0 if item is None else int(item)
 
     pass_flags = value(pbp[4])
