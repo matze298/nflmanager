@@ -9,6 +9,9 @@ Use this index to find the current behavior, supporting evidence or proposed wor
 | What do we want to build? | [Vision](docs/plans/vision.md) and [proposed architecture](docs/plans/architecture.md) |
 | What should we implement next? | [Data readiness](docs/plans/data-readiness.md) · [QB forecast follow-up](docs/plans/qb-passing.md) · [Dated rosters](docs/plans/timeline.md) · [Cap ledger](docs/plans/cap-ledger.md) · [Schedule follow-up](docs/plans/schedules.md) |
 
+For the first game simulation, see [play data and findings](docs/research/play-outcomes.md)
+and the [headless game plan](docs/plans/headless-game.md).
+
 ## Writing rules
 
 - Write concise, descriptive technical English for people and language models.
