@@ -11,6 +11,7 @@ import typer
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.club_cap import ClubCapError, reconcile_file
+from nfl_manager.data.qb_forecast import QbForecastError, write_forecast
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
     ScheduleError,
@@ -26,7 +27,7 @@ app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_he
 
 
 def _report_error(
-    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError | ClubCapError,
+    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError | ClubCapError | QbForecastError,
 ) -> NoReturn:
     """Print a command error and exit with a failure status.
 
@@ -174,5 +175,18 @@ def cap_report(
     try:
         result = reconcile_file(evidence, cutoff)
     except (OSError, ClubCapError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("qb-forecast")
+def qb_forecast(
+    source: Annotated[Path, typer.Option(help="Local weekly QB stats Parquet file.")],
+    output: Annotated[Path, typer.Option(help="Output JSON report path.")],
+) -> None:
+    """Audit QB stats and emit returning passer baseline forecasts."""
+    try:
+        result = write_forecast(source, output)
+    except (OSError, QbForecastError) as error:
         _report_error(error)
     typer.echo(json.dumps(result, indent=2, sort_keys=True))

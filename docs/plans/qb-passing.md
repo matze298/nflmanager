@@ -5,20 +5,28 @@ every quarterback with at least one attempt or sack in the preceding
 regular season. This first experiment covers returning passers. Rookies
 and players returning after a full year away need a separate prior.
 
-## First deliverable
+## Implemented
 
-1. Pin nflverse weekly stats for 1999–2023. Record source, digest, retrieval
-   time and available publication history. Audit seasons, weeks, position,
-   player IDs, duplicate player/team/week keys and missing fields. Reconcile
-   team attempts and sacks across all passers with independent team totals.
-   Resolve discrepancies before scoring affected seasons.
-2. Select regular season QB rows. Sum counts across teams before division.
-   Reproduce the 2017 Wilson example. Retain player, team splits, season,
-   N and Y. Keep missing evidence distinct from a confirmed zero.
-3. Freeze the cohort before joining outcomes. Report the fractions with
-   positive N, zero N and unknown follow-up. Score efficiency only for
-   positive N. Report observed change as next ANY/A minus previous ANY/A.
-   A player who loses his job has no observed efficiency if he never plays.
+- Import a local weekly Parquet file, sum passing counts by QB and season,
+  and record source SHA-256, seasons, volume and unplayed follow-up.
+- Reject missing required fields, invalid counts and duplicate weekly
+  season/player/team keys.
+- Tune the league weighted prior over 2005–2017 and emit league mean,
+  previous individual and weighted forecasts. Score diagnostic and final
+  windows separately.
+
+## Next data validation
+
+1. Pin nflverse weekly stats for 1999–2025. Record release URL, digest,
+   retrieval time and any known publication history. Audit weeks, position,
+   IDs and season coverage. Reconcile team attempts and sacks with
+   independent team totals before trusting the forecasts.
+2. Reproduce the 2017 Wilson example from the pinned weekly source. Retain
+   team splits alongside player-season sums and keep missing evidence
+   separate from confirmed zeros.
+3. Report positive-volume, zero-volume and unknown follow-up rates by target
+   year. Score efficiency only for positive target volume. A player with no
+   target season pass attempt or sack has no observed efficiency.
 
 ## Baselines and candidate
 
@@ -45,9 +53,11 @@ compound noise across a career.
 
 Follow the [evaluation windows](architecture.md). Freeze parameters before
 2018. For each 2018–2023 diagnostic forecast, refresh inputs through the
-previous season only. This annual exercise uses real history and cannot
-measure eight years of simulated careers. Label revised files retrospective.
-Keep 2024–2025 sealed until the model and scoring rules are frozen.
+previous season only. The current report has MAE by window, while uncertainty
+intervals, yearly summaries and paired career bootstraps remain future work.
+This annual exercise uses real history and cannot measure eight years of
+simulated careers. Label revised files retrospective. Keep 2024–2025 sealed
+until the model and scoring rules are frozen.
 
 Report mean absolute error in yards per attempt per QB-season, annual
 results, interval coverage and width, and error by prior workload and age.
