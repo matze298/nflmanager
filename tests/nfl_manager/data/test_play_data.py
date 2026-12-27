@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 EXPECTED_ELIGIBLE_PLAYS = 3
+EXPECTED_ELIGIBLE_DROPBACKS = 2
+EXPECTED_PASS_ATTEMPT_FLAGS = 3
+EXPECTED_RUSH_ATTEMPT_FLAGS = 2
+EXPECTED_LATERAL_RUSHING_YARDS = 2
 
 
 def _play_file(path: Path, year: int, *, duplicate: bool = False) -> Path:
@@ -31,7 +35,9 @@ def _play_file(path: Path, year: int, *, duplicate: bool = False) -> Path:
         )"""
     )
     connection.executemany(
-        "INSERT INTO plays VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO plays VALUES ("
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+        ")",
         [
             (
                 "game",
@@ -250,7 +256,7 @@ def test_audit_counts_dropbacks_runs_and_exclusions(tmp_path: Path) -> None:
     totals = cast("dict[str, int]", report["totals"])
     seasons = cast("list[dict[str, object]]", report["seasons"])
     assert totals["eligible_scrimmage_plays"] == EXPECTED_ELIGIBLE_PLAYS
-    assert totals["eligible_dropbacks"] == 2
+    assert totals["eligible_dropbacks"] == EXPECTED_ELIGIBLE_DROPBACKS
     assert totals["eligible_designed_runs"] == 1
     assert seasons[0]["source_sha256"]
     assert source.is_file()
@@ -287,13 +293,13 @@ def test_reconciliation_adjusts_sacks_two_point_plays_and_laterals(tmp_path: Pat
     report = reconcile_season(source, stats_path, 2017)
     # THEN adjusted attempts, carries and rushing yards match the official totals
     audit = cast("dict[str, dict[str, int]]", report)
-    assert audit["pass_attempts"]["play_by_play_flags"] == 3
+    assert audit["pass_attempts"]["play_by_play_flags"] == EXPECTED_PASS_ATTEMPT_FLAGS
     assert audit["pass_attempts"]["sacks_in_flags"] == 1
     assert audit["pass_attempts"]["two_point_attempts"] == 1
     assert audit["pass_attempts"]["adjusted_play_by_play"] == 1
     assert audit["pass_attempts"]["difference"] == 0
-    assert audit["rush_attempts"]["play_by_play_flags"] == 2
+    assert audit["rush_attempts"]["play_by_play_flags"] == EXPECTED_RUSH_ATTEMPT_FLAGS
     assert audit["rush_attempts"]["two_point_attempts"] == 1
     assert audit["rush_attempts"]["difference"] == 0
-    assert audit["rushing_yards"]["lateral_rushing_yards"] == 2
+    assert audit["rushing_yards"]["lateral_rushing_yards"] == EXPECTED_LATERAL_RUSHING_YARDS
     assert audit["rushing_yards"]["difference"] == 0
