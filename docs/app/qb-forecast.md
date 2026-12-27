@@ -5,9 +5,14 @@ Parquet file, checks its QB rows and writes a JSON report. It groups traded
 players across teams by player and season, then computes passing ANY/A as
 
 ```text
-(passing yards + 20 × touchdowns − 45 × interceptions − sack yards lost)
+(passing yards + 20 × touchdowns − 45 × interceptions + sack yards lost)
 / (attempts + sacks suffered)
 ```
+
+In nflverse, `sack_yards_lost` is signed and negative. Keep its source sign
+when adding it to net passing yards. Passing yards can also be negative in
+individual rows. Attempts, sacks, touchdowns and interceptions must be
+nonnegative.
 
 Rows with no attempts or sacks have no efficiency value. Missing counts,
 negative counts, absent required fields, missing player IDs and duplicate

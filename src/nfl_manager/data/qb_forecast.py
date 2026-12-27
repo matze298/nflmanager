@@ -121,8 +121,11 @@ def _counts(raw: tuple[object, ...], player: str, season: int) -> tuple[int, int
     if any(value is None for value in values):
         _fail(f"QB stats contain missing counts for {player} in {season}.")
     counts = tuple(cast("int", value) for value in values)
-    if min(counts) < 0:
-        _fail(f"QB stats contain a negative count for {player} in {season}.")
+    attempts, sacks, _yards, touchdowns, interceptions, sack_yards = counts
+    if min(attempts, sacks, touchdowns, interceptions) < 0:
+        _fail(f"QB stats contain a negative attempt, sack or scoring count for {player} in {season}.")
+    if sack_yards > 0:
+        _fail(f"QB stats use an unsupported positive sack_yards_lost value for {player} in {season}.")
     return cast("tuple[int, int, int, int, int, int]", counts)
 
 
@@ -132,7 +135,7 @@ def _season_row(raw: tuple[object, ...]) -> SeasonRow:
         _fail("QB stats contain a missing season or player ID.")
     a, s, y, td, ints, lost = _counts(raw, player, season)
     denominator = a + s
-    net_yards = y + 20 * td - 45 * ints - lost
+    net_yards = y + 20 * td - 45 * ints + lost
     return {
         "season": int(season),
         "player_id": str(player),

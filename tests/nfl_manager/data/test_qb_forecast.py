@@ -24,7 +24,7 @@ def _stats_file(path: Path, *, duplicate: bool = False) -> Path:
         )"""
     )
     rows = [
-        (year, player, "QB", 1, "SEA", 100, 10, 1000 + (year - 2000) * 10, 10, 5, 50)
+        (year, player, "QB", 1, "SEA", 100, 10, 1000 + (year - 2000) * 10, 10, 5, -50)
         for year in range(2000, 2026)
         for player in ("gsis:q1", "gsis:q2")
     ]
@@ -53,6 +53,10 @@ def test_forecast_audits_and_scores_three_baselines(tmp_path: Path) -> None:
     assert tuning["tuned_k"] in {25, 100, 250, 500}
     assert evaluation["diagnostics_2018_2023"]["scored_qb_seasons"] == DIAGNOSTIC_SCORED_SEASONS
     assert evaluation["final_2024_2025"]["scored_qb_seasons"] == FINAL_SCORED_SEASONS
+    forecasts = cast("list[dict[str, object]]", report["forecasts"])
+    first_target_season = 2001
+    first_forecast = next(row for row in forecasts if row["target_season"] == first_target_season)
+    assert first_forecast["previous_any_a"] == pytest.approx(925 / 110)
 
 
 def test_duplicate_weekly_rows_fail_audit(tmp_path: Path) -> None:
