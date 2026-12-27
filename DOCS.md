@@ -5,9 +5,9 @@ Use this index to find the current behavior, supporting evidence or proposed wor
 | Question | Where to look |
 | --- | --- |
 | What works today? | [CLI](docs/app/cli.md), [schedule data](docs/app/schedule-data.md), [bonus ledger](docs/app/cap-ledger.md), [club cap report](docs/app/club-cap.md) and [setup](README.md) |
-| What do we know, and how certain is it? | [NFL sources](docs/research/nfl-data.md), [roster audit](docs/research/rosters.md), [opening evidence](docs/research/opening.md), [trade charges](docs/research/trade-cap.md) and [club accounting](docs/research/club-cap.md) |
+| What do we know, and how certain is it? | [NFL sources](docs/research/nfl-data.md), [roster audit](docs/research/rosters.md), [opening evidence](docs/research/opening.md), [trade charges](docs/research/trade-cap.md), [club accounting](docs/research/club-cap.md) and [QB passing](docs/research/qb-passing.md) |
 | What do we want to build? | [Vision](docs/plans/vision.md) and [proposed architecture](docs/plans/architecture.md) |
-| What should we implement next? | [Dated rosters](docs/plans/timeline.md) · [Cap ledger](docs/plans/cap-ledger.md) · [Schedule follow-up](docs/plans/schedules.md) |
+| What should we implement next? | [QB forecast](docs/plans/qb-passing.md) · [Dated rosters](docs/plans/timeline.md) · [Cap ledger](docs/plans/cap-ledger.md) · [Schedule follow-up](docs/plans/schedules.md) |
 
 ## Writing rules
 
