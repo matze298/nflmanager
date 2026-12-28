@@ -12,16 +12,21 @@ estimate counterfactual results for a different call.
 
 The event classes are turnover, touchdown, dropback sack, gain of at least 20
 yards and other, in that precedence order. A turnover takes precedence over a
-touchdown. Every group estimate is shrunk toward its baseline with fixed
-`k=50`:
+touchdown. Every group estimate is shrunk toward its baseline:
 
 ```text
-p_context = (n × p_local + 50 × p_parent) / (n + 50)
+p_context = (n × p_local + k × p_parent) / (n + k)
 ```
 
 Here `n` is the number of training plays in the context cell. The call model's
 parent is the down-only dropback rate. The event model's parent is the
-call-only class distribution. The value 50 was not tuned on a validation set.
+call-only class distribution. Candidate values `10`, `50` and `200` were
+compared independently for calls and outcomes using pooled Brier loss in 2016
+and 2017. The 2016 fold used training data through 2015; the 2017 fold used
+data through 2016. The selected values were `k=10` for both targets (call
+candidate scores: 0.193648, 0.193832, 0.194863; event candidate scores:
+0.233869, 0.233909, 0.234210, in candidate order). Exact ties select the
+larger `k`.
 
 Calls are scored with mean squared error for the dropback probability. Events
 are scored with the multiclass Brier score: sum the squared errors across all
@@ -37,22 +42,31 @@ eligible scrimmage plays across the archive. The rolling evaluation used
 286,768 eligible plays. The 2026 file is an in-season snapshot retrieved on
 2026-12-28 and contributes 28,585 eligible plays; its result is provisional.
 
-| Season | Plays | Call Brier: down | Call Brier: context | Event Brier: call | Event Brier: context |
+| Season | Plays | Call Brier: down | Call Brier: selected context | Event Brier: call | Event Brier: selected context |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2018 | 30,922 | 0.2243 | 0.1959 | 0.2685 | 0.2544 |
-| 2019 | 31,387 | 0.2218 | 0.1919 | 0.2627 | 0.2487 |
-| 2020 | 31,839 | 0.2267 | 0.1962 | 0.2570 | 0.2400 |
-| 2021 | 33,168 | 0.2260 | 0.1952 | 0.2525 | 0.2378 |
-| 2022 | 32,902 | 0.2282 | 0.1976 | 0.2512 | 0.2379 |
+| 2018 | 30,922 | 0.2243 | 0.1956 | 0.2685 | 0.2543 |
+| 2019 | 31,387 | 0.2218 | 0.1917 | 0.2627 | 0.2487 |
+| 2020 | 31,839 | 0.2267 | 0.1959 | 0.2570 | 0.2399 |
+| 2021 | 33,168 | 0.2260 | 0.1950 | 0.2525 | 0.2377 |
+| 2022 | 32,902 | 0.2282 | 0.1974 | 0.2512 | 0.2378 |
 | 2023 | 33,197 | 0.2251 | 0.1960 | 0.2571 | 0.2440 |
-| 2024 | 32,652 | 0.2265 | 0.1956 | 0.2547 | 0.2403 |
-| 2025 | 32,116 | 0.2283 | 0.1967 | 0.2525 | 0.2387 |
-| 2026 | 28,585 | 0.2275 | 0.1941 | 0.2535 | 0.2386 |
-| **All test plays** | **286,768** | **0.2260** | **0.1955** | **0.2566** | **0.2422** |
+| 2024 | 32,652 | 0.2265 | 0.1954 | 0.2547 | 0.2402 |
+| 2025 | 32,116 | 0.2283 | 0.1964 | 0.2525 | 0.2387 |
+| 2026 | 28,585 | 0.2275 | 0.1939 | 0.2535 | 0.2386 |
+| **All test plays** | **286,768** | **0.2260** | **0.1953** | **0.2566** | **0.2422** |
 
-Context lowers both scores in every held-out season. This supports keeping
-these context variables in a first predictive baseline. It does not establish
-causal call value or validate a game simulator.
+Context lowers both scores in every held-out season. Pooled context-minus-baseline
+deltas are −0.030751 for calls and −0.014415 for events. Paired game-level,
+season-stratified bootstrap 95% percentile intervals are [−0.031417, −0.030106]
+for calls and [−0.014877, −0.013949] for events, using 10,000 replicates and
+seed `20261228`. Games are sorted by `(season, game_id)` before sampling, and
+both targets use the same sampled games. The interval conditions on fitted
+predictions and selected shrinkage; it does not include uncertainty from
+refitting or selection. These results support keeping context variables in a
+predictive baseline, but do not establish causal call value or validate a game
+simulator. The 2018–2026 seasons were held out from shrinkage selection, though
+they had previously been inspected under fixed `k=50`. The 2026 result is
+provisional for the current archive snapshot.
 
 ## Data provenance and limits
 
@@ -63,5 +77,4 @@ manifest records all source URLs and the retrieval timestamp.
 
 This comparison does not model player ability, personnel, scheme or defensive
 alignment. Its outcome target is five classes, not a yardage distribution.
-`k=50` remains untuned, and the report has no uncertainty intervals. The
-current-season result may change as nflverse updates its 2026 file.
+The current-season result may change as nflverse updates its 2026 file.
