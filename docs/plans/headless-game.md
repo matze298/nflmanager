@@ -32,6 +32,13 @@ probability here is conditional on going for it.
 
 ## 3. Compare two models on observed situations
 
+The initial evaluator is implemented as `nflmanager data play-model-evaluate`.
+It compares a down-only call estimate with a contextual estimate, and a
+call-only event estimate with a contextual event estimate. It uses rolling
+prior seasons and reports 2018–2023 Brier scores. The current shrinkage value
+is fixed at 50. Parameter selection and yardage-distribution scoring remain
+future work.
+
 Use Python for fitting and sampling. Fit the automated dropback probability
 separately from the outcome distribution given the chosen call. The baseline
 uses down alone for calls and call alone for outcomes. The candidate adds

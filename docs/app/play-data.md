@@ -1,5 +1,17 @@
 # Play data audit
 
+Download all nflverse seasons from 1999 through the current season, including
+the current season's latest release:
+
+```console
+uv run nflmanager data pbp-download --source-dir data/raw/pbp
+```
+
+The command validates every Parquet file before replacing its local season
+file. It writes `data/raw/pbp/manifest.json` with the retrieval time, source
+URL, byte count and SHA-256 for each downloaded season. The raw files and
+manifest stay local and out of Git.
+
 `nflmanager data pbp-audit` checks local nflverse play-by-play Parquet files
 for required columns, duplicate game/play keys and regular-season coverage.
 It counts regulation scrimmage plays that have a known game state and are not
