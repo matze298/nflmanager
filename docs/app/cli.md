@@ -1,8 +1,9 @@
 # Command-line interface
 
 The installed package provides help and version information. Schedule downloads,
-validation, QB forecasts and play-data audits are available through the
-[data commands](schedule-data.md) and [play-data audit](play-data.md).
+validation, QB forecasts, play-by-play downloads and audits, and play model
+evaluation are available through the [data command guides](schedule-data.md)
+and [play-data guide](play-data.md).
 Roster management and game simulation remain planned in the [product vision](../plans/vision.md).
 
 Run commands from the repository root after [setup](../../README.md).

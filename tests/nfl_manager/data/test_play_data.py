@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import TYPE_CHECKING, cast
 
 import duckdb
 import pytest
 
-from nfl_manager.data.play_data import PlayDataError, audit_directory, reconcile_season
+from nfl_manager.data import play_data
+from nfl_manager.data.play_data import PlayDataError, audit_directory, download_pbp, reconcile_season
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -303,3 +306,30 @@ def test_reconciliation_adjusts_sacks_two_point_plays_and_laterals(tmp_path: Pat
     assert audit["rush_attempts"]["difference"] == 0
     assert audit["rushing_yards"]["lateral_rushing_yards"] == EXPECTED_LATERAL_RUSHING_YARDS
     assert audit["rushing_yards"]["difference"] == 0
+
+
+def test_download_pbp_defaults_to_and_records_current_season(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The download range includes the current NFL season and records its hash."""
+    # GIVEN a valid current-season Parquet response from the nflverse release
+    season = 2026
+    source = _play_file(tmp_path / "source.parquet", season)
+    raw = source.read_bytes()
+    monkeypatch.setattr(play_data, "_current_season", lambda: season)
+    requested_urls: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        requested_urls.append(url)
+        return raw
+
+    # WHEN downloading the current season with no explicit end year
+    destination = tmp_path / "data" / "pbp"
+    result = download_pbp(destination, first_year=season, fetcher=fetch)
+
+    # THEN the season file and provenance manifest include the current year
+    assert requested_urls == [play_data.PBP_RELEASE_URL.format(year=season)]
+    assert result["last_year"] == season
+    assert (destination / f"play_by_play_{season}.parquet").read_bytes() == raw
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    files = cast("list[dict[str, object]]", manifest["files"])
+    assert files[0]["season"] == season
+    assert files[0]["sha256"] == hashlib.sha256(raw).hexdigest()

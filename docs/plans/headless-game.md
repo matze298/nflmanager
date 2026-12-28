@@ -32,10 +32,21 @@ probability here is conditional on going for it.
 
 ## 3. Compare two models on observed situations
 
+The initial evaluator is implemented as `nflmanager data play-model-evaluate`.
+It compares a down-only call estimate with a contextual estimate, and a
+call-only event estimate with a contextual event estimate. It uses rolling
+prior seasons from 1999 and reports held-out Brier scores from 2018 through
+the current season. The 2026 score is provisional because the season is in
+progress. The current shrinkage value is fixed at 50. Model definitions and
+the 2018–2026 results are in the [evaluation record](../research/play-model-evaluation.md).
+
 Use Python for fitting and sampling. Fit the automated dropback probability
 separately from the outcome distribution given the chosen call. The baseline
 uses down alone for calls and call alone for outcomes. The candidate adds
-context through nested groups, from coarse to fine.
+context through nested groups, from coarse to fine. This nested sampler is the
+planned next model; the shipped evaluator currently uses one contextual cell
+shrunk directly toward the baseline. Its exact features and scores are in the
+[application guide](../app/play-model.md) and [evaluation record](../research/play-model-evaluation.md).
 
 1. Down and yards to go (1, 2–3, 4–6, 7–10, 11+).
 2. Yards to the opponent goal (1–10, 11–20, 21–50, 51–80, 81–99).
@@ -63,12 +74,12 @@ report their frequency. Stop unsupported transitions explicitly.
 
 ## 4. Decide whether context helps
 
-Fit on 2010–2015. Select k separately for calls and outcomes from 10, 50,
-200 using pooled 2016 and 2017 errors, training through the previous year.
-Break ties toward larger k. Freeze the specification and fit through 2017.
-Use 2018–2023 for annual diagnostics. Keep 2024–2025 outside development
-until rules, metrics and parameters are fixed. Record prior exposure to
-QB results for those years in the [evaluation record](architecture.md).
+Keep the initial reported comparison at fixed `k=50`. Next select k separately
+for calls and outcomes from 10, 50, 200 using pooled 2016 and 2017 errors,
+training through the previous year. Break ties toward larger k. Then freeze
+the specification and report annual diagnostics for 2018 through the latest
+available season. Keep any in-season target provisional. Record prior
+exposure to QB results for those years in the [architecture record](architecture.md).
 
 Score calls with mean squared probability error (Brier score). Score gain
 distributions by summing Brier scores for gain at most each integer yard

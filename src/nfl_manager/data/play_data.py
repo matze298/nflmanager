@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, Never, cast
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Never, cast
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import duckdb
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-YEARS = tuple(range(2010, 2024))
+FIRST_PBP_YEAR = 1999
+PBP_RELEASE_URL = "https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{year}.parquet"
+HTTP_TIMEOUT_SECONDS = 120
+type PbpFetcher = Callable[[str], bytes]
 REQUIRED_COLUMNS = frozenset(
     {
         "game_id",
@@ -49,6 +56,94 @@ REQUIRED_COLUMNS = frozenset(
 
 class PlayDataError(ValueError):
     """Raised when play-by-play data cannot be audited."""
+
+
+def _fetch_pbp(url: str) -> bytes:
+    """Fetch one nflverse Parquet release over HTTPS.
+
+    Returns:
+        The downloaded Parquet bytes.
+
+    Raises:
+        PlayDataError: The URL is outside the expected source or the request fails.
+    """
+    parsed_url = urlsplit(url)
+    if parsed_url.scheme != "https" or parsed_url.netloc != "github.com":
+        message = "Play-by-play source must use the nflverse HTTPS release host."
+        raise PlayDataError(message)
+    try:
+        with urlopen(url, timeout=HTTP_TIMEOUT_SECONDS) as response:  # ruff: ignore[suspicious-url-open-usage] -- host is validated above
+            return cast("bytes", response.read())
+    except (OSError, URLError) as error:
+        message = f"Could not download play-by-play source: {error}"
+        raise PlayDataError(message) from error
+
+
+def _current_season() -> int:
+    return datetime.now(UTC).year
+
+
+def download_pbp(
+    source_dir: Path,
+    *,
+    first_year: int = FIRST_PBP_YEAR,
+    last_year: int | None = None,
+    fetcher: PbpFetcher = _fetch_pbp,
+) -> dict[str, object]:
+    """Download and validate every nflverse season from the requested range.
+
+    Args:
+        source_dir: Destination for season Parquet files and the local manifest.
+        first_year: First season to download. nflverse play data starts in 1999.
+        last_year: Final season to download. Defaults to the current calendar year.
+        fetcher: Injectable HTTP boundary for tests.
+
+    Returns:
+        Provider details, season hashes, and the manifest path.
+
+    Raises:
+        PlayDataError: A year range or downloaded Parquet file is invalid.
+    """
+    final_year = _current_season() if last_year is None else last_year
+    if first_year < FIRST_PBP_YEAR or final_year < first_year or final_year > _current_season():
+        message = f"Season range must be between {FIRST_PBP_YEAR} and {_current_season()}."
+        raise PlayDataError(message)
+    source_dir.mkdir(parents=True, exist_ok=True)
+    files: list[dict[str, object]] = []
+    for year in range(first_year, final_year + 1):
+        url = PBP_RELEASE_URL.format(year=year)
+        try:
+            raw = fetcher(url)
+        except (OSError, URLError) as error:
+            message = f"Season {year} download failed: {error}"
+            raise PlayDataError(message) from error
+        destination = source_dir / f"play_by_play_{year}.parquet"
+        digest = hashlib.sha256(raw).hexdigest()
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=source_dir, prefix=f".{destination.name}.", suffix=".part", delete=False
+            ) as handle:
+                temporary_path = Path(handle.name)
+                handle.write(raw)
+            audit_file(temporary_path, year)
+            temporary_path.replace(destination)
+        except (OSError, PlayDataError) as error:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+            message = f"Season {year} file failed validation: {error}"
+            raise PlayDataError(message) from error
+        files.append({"season": year, "url": url, "sha256": digest, "bytes": len(raw)})
+    manifest_path = source_dir / "manifest.json"
+    manifest = {
+        "provider": "nflverse/nflverse-data",
+        "retrieved_at": datetime.now(UTC).isoformat(),
+        "first_year": first_year,
+        "last_year": final_year,
+        "files": files,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {"manifest": str(manifest_path), "first_year": first_year, "last_year": final_year, "files": files}
 
 
 def _fail(message: str) -> Never:
@@ -201,7 +296,7 @@ def reconcile_season(path: Path, stats_path: Path, year: int) -> dict[str, objec
 
 def audit_directory(
     source_dir: Path,
-    years: tuple[int, ...] = YEARS,
+    years: tuple[int, ...] | None = None,
     stats_source: Path | None = None,
 ) -> dict[str, object]:
     """Audit each requested season file that is present in a directory.
@@ -209,9 +304,10 @@ def audit_directory(
     Returns:
         Season reports and totals.
     """
+    requested_years = years or tuple(range(FIRST_PBP_YEAR, _current_season() + 1))
     reports = []
     missing = []
-    for year in years:
+    for year in requested_years:
         path = source_dir / f"play_by_play_{year}.parquet"
         if not path.is_file():
             missing.append(year)
@@ -225,7 +321,7 @@ def audit_directory(
     return {
         "provider": "nflverse/nflverse-data",
         "source_dir": str(source_dir),
-        "requested_years": list(years),
+        "requested_years": list(requested_years),
         "missing_years": missing,
         "seasons": reports,
         "totals": {
@@ -245,7 +341,7 @@ def audit_directory(
 def write_audit(
     source_dir: Path,
     destination: Path,
-    years: tuple[int, ...] = YEARS,
+    years: tuple[int, ...] | None = None,
     stats_source: Path | None = None,
 ) -> dict[str, object]:
     """Write a JSON audit of local play-by-play files.

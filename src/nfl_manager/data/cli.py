@@ -11,7 +11,8 @@ import typer
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.club_cap import ClubCapError, reconcile_file
-from nfl_manager.data.play_data import PlayDataError, write_audit
+from nfl_manager.data.play_data import PlayDataError, download_pbp, write_audit
+from nfl_manager.data.play_model import PlayModelError, evaluate
 from nfl_manager.data.qb_forecast import QbForecastError, write_forecast
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
@@ -37,6 +38,7 @@ def _report_error(
         | ClubCapError
         | QbForecastError
         | PlayDataError
+        | PlayModelError
     ),
 ) -> NoReturn:
     """Print a command error and exit with a failure status.
@@ -222,3 +224,37 @@ def pbp_audit(
             indent=2,
         )
     )
+
+
+@app.command("pbp-download")
+def pbp_download(
+    source_dir: Annotated[Path, typer.Option(help="Destination for season Parquet files and the download manifest.")],
+    first_year: Annotated[int, typer.Option(help="First season to download, starting with 1999.")] = 1999,
+    last_year: Annotated[
+        int | None,
+        typer.Option(help="Last season to download. Defaults to the current season."),
+    ] = None,
+) -> None:
+    """Download and validate every nflverse play-by-play season in the range."""
+    try:
+        result = download_pbp(source_dir, first_year=first_year, last_year=last_year)
+    except (OSError, PlayDataError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("play-model-evaluate")
+def play_model_evaluate(
+    source_dir: Annotated[Path, typer.Option(help="Directory containing play_by_play_YEAR.parquet files.")],
+    output: Annotated[Path, typer.Option(help="Output JSON evaluation report path.")],
+    first_year: Annotated[int, typer.Option(help="First training season.")] = 1999,
+    last_year: Annotated[
+        int | None, typer.Option(help="Last evaluation season. Defaults to the current season.")
+    ] = None,
+) -> None:
+    """Evaluate baseline and contextual call and outcome models by season."""
+    try:
+        result = evaluate(source_dir, output, first_year=first_year, last_year=last_year)
+    except (OSError, PlayModelError) as error:
+        _report_error(error)
+    typer.echo(json.dumps({"output": str(output), "evaluation_years": len(result["evaluation_years"])}, indent=2))
