@@ -252,7 +252,7 @@ def play_model_evaluate(
         int | None, typer.Option(help="Last evaluation season. Defaults to the current season.")
     ] = None,
 ) -> None:
-    """Evaluate baseline and contextual call and outcome models by season."""
+    """Select shrinkage on validation data and report rolling scores with paired game intervals."""
     try:
         result = evaluate(source_dir, output, first_year=first_year, last_year=last_year)
     except (OSError, PlayModelError) as error:

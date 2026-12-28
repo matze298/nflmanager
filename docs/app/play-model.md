@@ -3,14 +3,19 @@
 ## Executive summary
 
 This evaluator asks whether simple game context improves predictions of what
-NFL teams did and what happened on those plays. Context beat the simple
-baseline in every held-out season from 2018 through 2026.
+NFL teams did and what happened on those plays. Shrinkage was selected
+independently for calls and outcomes on 2016–2017; both selected `k=10`.
+Across 286,768 plays from 2018–2026, the call Brier score was 0.1953 versus
+0.2260 for the down baseline, and the event Brier score was 0.2422 versus
+0.2566 for the call-only baseline.
 
-The result is evidence for a contextual, league-wide starting point. The
-evaluator is not yet a game simulator and does not recommend counterfactual
-calls. Next, tune shrinkage on a separate validation period and replace the
-five-class result with a full play outcome model before using it in drive
-simulation. Player and scheme effects come later.
+The paired game bootstrap 95% intervals for pooled context-minus-baseline
+deltas are [−0.0314, −0.0301] for calls and [−0.0149, −0.0139] for events.
+They use 10,000 season-stratified replicates with seed `20261228`. The
+intervals condition on the fitted predictions and selected `k`; they do not
+include refitting or selection uncertainty. The results remain predictive,
+not causal, and do not make this a game simulator. The five-class result
+should be replaced with a full play outcome model before drive simulation.
 
 Run the rolling historical comparison with the full local archive. Defaults
 cover 1999 through the current season and report held-out seasons from 2018.
@@ -43,13 +48,16 @@ For a context cell with `n` plays and local probability `p_local`, the
 contextual call probability or event-class probability is:
 
 ```text
-p_context = (n × p_local + 50 × p_parent) / (n + 50)
+p_context = (n × p_local + k × p_parent) / (n + k)
 ```
 
 The call model uses the down-only dropback rate as its parent. The event model
 uses the call-only class frequency as its parent. This implementation has one
-context level before the parent. `k=50` is fixed in this first comparison and
-was not tuned on a validation set.
+context level before the parent. Candidate values `10`, `50` and `200` were
+compared on pooled Brier loss over 2016–2017; call and outcome values are
+selected independently, with exact ties resolved toward larger `k`. Both
+selected values are `10`. The 2018–2026 seasons were held out from shrinkage
+selection; they had previously been inspected under `k=50`.
 
 The five outcome classes are mutually exclusive, in this precedence order:
 turnover, touchdown, sack on a dropback, gain of at least 20 yards, other.
