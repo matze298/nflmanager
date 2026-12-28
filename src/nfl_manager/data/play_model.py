@@ -214,7 +214,7 @@ def evaluate(
     source_dir: Path,
     output: Path,
     *,
-    first_year: int = 2010,
+    first_year: int = 1999,
     last_year: int | None = None,
 ) -> EvaluationReport:
     """Evaluate down-only baselines against contextual estimates by season.

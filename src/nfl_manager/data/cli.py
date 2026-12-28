@@ -247,7 +247,7 @@ def pbp_download(
 def play_model_evaluate(
     source_dir: Annotated[Path, typer.Option(help="Directory containing play_by_play_YEAR.parquet files.")],
     output: Annotated[Path, typer.Option(help="Output JSON evaluation report path.")],
-    first_year: Annotated[int, typer.Option(help="First training season.")] = 2010,
+    first_year: Annotated[int, typer.Option(help="First training season.")] = 1999,
     last_year: Annotated[
         int | None, typer.Option(help="Last evaluation season. Defaults to the current season.")
     ] = None,

@@ -1,39 +1,67 @@
 # Historical play model evaluation
 
-## Result
+## Compared models
 
-The first rolling evaluation ran on the local files
-`data/raw/pbp/play_by_play_YEAR.parquet`, using 2010–2017 for the first fit and
-testing each season from 2018 through 2023 on prior seasons only. It included
-193,415 eligible regular-season plays across the six test seasons. All
-2010–2023 inputs match the recorded per-season hashes in
-[`pbp.sha256`](pbp.sha256). nflverse also publishes the current 2026 season;
-it was not part of this evaluation because it was not present in the local
-input set at the time.
+The evaluation predicts observed play calls and event classes. It does not
+estimate counterfactual results for a different call.
+
+| Target | Baseline | Contextual estimate |
+| --- | --- | --- |
+| Dropback vs. designed rush | Dropback frequency by down | Down, yards-to-go bin, field-zone bin, late-half flag and score state |
+| Event class, conditional on observed call | Five-class frequencies by call | Call, down, yards-to-go bin and field-zone bin |
+
+The event classes are turnover, touchdown, dropback sack, gain of at least 20
+yards and other, in that precedence order. A turnover takes precedence over a
+touchdown. Every group estimate is shrunk toward its baseline with fixed
+`k=50`:
+
+```text
+p_context = (n × p_local + 50 × p_parent) / (n + 50)
+```
+
+Here `n` is the number of training plays in the context cell. The call model's
+parent is the down-only dropback rate. The event model's parent is the
+call-only class distribution. The value 50 was not tuned on a validation set.
+
+Calls are scored with mean squared error for the dropback probability. Events
+are scored with the multiclass Brier score: sum the squared errors across all
+five event probabilities, then average over plays. Lower scores are better.
+For each target season, training includes only earlier seasons.
+
+## Results through the current season
+
+The local nflverse archive contained all 28 season files from 1999 through
+2026. Every file passed the PBP audit: 7,203 regular-season games and 878,180
+eligible scrimmage plays across the archive. The rolling evaluation used
+2018–2026 as held-out seasons, with training starting in 1999. It scored
+286,768 eligible plays. The 2026 file is an in-season snapshot retrieved on
+2026-12-28 and contributes 28,585 eligible plays; its result is provisional.
 
 | Season | Plays | Call Brier: down | Call Brier: context | Event Brier: call | Event Brier: context |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2018 | 30,922 | 0.2236 | 0.1956 | 0.2685 | 0.2545 |
-| 2019 | 31,387 | 0.2209 | 0.1917 | 0.2627 | 0.2488 |
-| 2020 | 31,839 | 0.2262 | 0.1962 | 0.2569 | 0.2402 |
-| 2021 | 33,168 | 0.2257 | 0.1950 | 0.2525 | 0.2377 |
-| 2022 | 32,902 | 0.2282 | 0.1978 | 0.2512 | 0.2379 |
-| 2023 | 33,197 | 0.2249 | 0.1959 | 0.2571 | 0.2440 |
+| 2018 | 30,922 | 0.2243 | 0.1959 | 0.2685 | 0.2544 |
+| 2019 | 31,387 | 0.2218 | 0.1919 | 0.2627 | 0.2487 |
+| 2020 | 31,839 | 0.2267 | 0.1962 | 0.2570 | 0.2400 |
+| 2021 | 33,168 | 0.2260 | 0.1952 | 0.2525 | 0.2378 |
+| 2022 | 32,902 | 0.2282 | 0.1976 | 0.2512 | 0.2379 |
+| 2023 | 33,197 | 0.2251 | 0.1960 | 0.2571 | 0.2440 |
+| 2024 | 32,652 | 0.2265 | 0.1956 | 0.2547 | 0.2403 |
+| 2025 | 32,116 | 0.2283 | 0.1967 | 0.2525 | 0.2387 |
+| 2026 | 28,585 | 0.2275 | 0.1941 | 0.2535 | 0.2386 |
+| **All test plays** | **286,768** | **0.2260** | **0.1955** | **0.2566** | **0.2422** |
 
-Lower Brier scores are better. The contextual estimates scored lower in every
-test season for both targets. The call model adds down, distance, field zone,
-late-half status and score state. The event model adds down, distance and field
-zone. Both shrink local rates toward their baseline with fixed `k=50`.
+Context lowers both scores in every held-out season. This supports keeping
+these context variables in a first predictive baseline. It does not establish
+causal call value or validate a game simulator.
 
-## Limits and next checks
+## Data provenance and limits
 
-This is predictive evidence about observed calls and outcomes. It does not
-estimate the causal effect of changing a call, and it does not account for
-players, personnel, scheme or defensive alignment. The outcome target combines
-turnover, touchdown, sack, explosive gain and other into five classes. It is
-not a yardage distribution. The shrinkage value was not selected on a separate
-validation period, and no uncertainty intervals are reported.
+The downloaded archive and generated reports stay outside Git. The 1999–2009
+and 2024–2026 source hashes are in [`pbp-expanded-2026.sha256`](pbp-expanded-2026.sha256);
+the 2010–2023 hashes are in [`pbp.sha256`](pbp.sha256). The local download
+manifest records all source URLs and the retrieval timestamp.
 
-Next, pin the input files and record their provenance, compare several `k`
-values on a dedicated validation period, and add yardage distribution scores.
-Only then should these estimates be considered for play simulation.
+This comparison does not model player ability, personnel, scheme or defensive
+alignment. Its outcome target is five classes, not a yardage distribution.
+`k=50` remains untuned, and the report has no uncertainty intervals. The
+current-season result may change as nflverse updates its 2026 file.
