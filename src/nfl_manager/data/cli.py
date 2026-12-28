@@ -11,6 +11,7 @@ import typer
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.club_cap import ClubCapError, reconcile_file
+from nfl_manager.data.play_data import PlayDataError, write_audit
 from nfl_manager.data.qb_forecast import QbForecastError, write_forecast
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
 from nfl_manager.data.schedules import (
@@ -27,7 +28,16 @@ app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_he
 
 
 def _report_error(
-    error: OSError | ScheduleError | RosterError | TimelineError | CapLedgerError | ClubCapError | QbForecastError,
+    error: (
+        OSError
+        | ScheduleError
+        | RosterError
+        | TimelineError
+        | CapLedgerError
+        | ClubCapError
+        | QbForecastError
+        | PlayDataError
+    ),
 ) -> NoReturn:
     """Print a command error and exit with a failure status.
 
@@ -190,3 +200,25 @@ def qb_forecast(
     except (OSError, QbForecastError) as error:
         _report_error(error)
     typer.echo(json.dumps(result, indent=2, sort_keys=True))
+
+
+@app.command("pbp-audit")
+def pbp_audit(
+    source_dir: Annotated[Path, typer.Option(help="Directory containing pinned play_by_play_YEAR.parquet files.")],
+    output: Annotated[Path, typer.Option(help="Output JSON audit path.")],
+    stats_source: Annotated[
+        Path,
+        typer.Option(help="Optional weekly player stats Parquet for totals comparison."),
+    ] = Path("data/raw/stats_player_reg.parquet"),
+) -> None:
+    """Audit local play-by-play files and count first-model plays."""
+    try:
+        result = write_audit(source_dir, output, stats_source=stats_source if stats_source.is_file() else None)
+    except (OSError, PlayDataError) as error:
+        _report_error(error)
+    typer.echo(
+        json.dumps(
+            {"output": str(output), "totals": result["totals"], "missing_years": result["missing_years"]},
+            indent=2,
+        )
+    )
