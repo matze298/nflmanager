@@ -43,7 +43,10 @@ the 2018–2026 results are in the [evaluation record](../research/play-model-ev
 Use Python for fitting and sampling. Fit the automated dropback probability
 separately from the outcome distribution given the chosen call. The baseline
 uses down alone for calls and call alone for outcomes. The candidate adds
-context through nested groups, from coarse to fine.
+context through nested groups, from coarse to fine. This nested sampler is the
+planned next model; the shipped evaluator currently uses one contextual cell
+shrunk directly toward the baseline. Its exact features and scores are in the
+[application guide](../app/play-model.md) and [evaluation record](../research/play-model-evaluation.md).
 
 1. Down and yards to go (1, 2–3, 4–6, 7–10, 11+).
 2. Yards to the opponent goal (1–10, 11–20, 21–50, 51–80, 81–99).
