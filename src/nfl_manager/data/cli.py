@@ -11,6 +11,7 @@ import typer
 
 from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.club_cap import ClubCapError, reconcile_file
+from nfl_manager.data.play_config import DEFAULT_CONFIG
 from nfl_manager.data.play_data import PlayDataError, download_pbp, write_audit
 from nfl_manager.data.play_model import PlayModelError, evaluate
 from nfl_manager.data.qb_forecast import QbForecastError, write_forecast
@@ -249,7 +250,7 @@ def pbp_download(
 def play_model_evaluate(
     source_dir: Annotated[Path, typer.Option(help="Directory containing play_by_play_YEAR.parquet files.")],
     output: Annotated[Path, typer.Option(help="Output JSON evaluation report path.")],
-    first_year: Annotated[int, typer.Option(help="First training season.")] = 1999,
+    first_year: Annotated[int, typer.Option(help="First training season.")] = DEFAULT_CONFIG.first_season,
     last_year: Annotated[
         int | None, typer.Option(help="Last evaluation season. Defaults to the current season.")
     ] = None,
@@ -268,7 +269,7 @@ def snap_evaluate(
     output: Annotated[Path, typer.Option(help="Output JSON outcome evaluation path.")],
     first_year: Annotated[
         int, typer.Option(help="First training year; the validation protocol starts in 1999.")
-    ] = 1999,
+    ] = DEFAULT_CONFIG.first_season,
     last_year: Annotated[int, typer.Option(help="Last season to score; the 2026 snapshot is provisional.")] = 2026,
 ) -> None:
     """Tune full-play outcome shrinkage on 2016-2017 and score 2018 onward."""

@@ -13,6 +13,15 @@ parent using shrinkage k. Sampling follows the same mixture and draws one donor
 play, so relationships between outcome fields remain intact. The result records
 the seed, model version, donor, support at each level and the selected level.
 
+For repeated sampling, fit `WholePlayOutcomeModel` once from eligible
+`PlayRecord` values, then call `model.sample(state, call=..., seed=..., k=...)`
+for each snap. `sample_snap(records, ...)` remains a convenience wrapper that
+fits and samples in one call. `SnapState` and the other play-facing types are
+available from `nfl_manager.data.play_interfaces`; the shared frozen
+`PlayModelConfig` and `DEFAULT_CONFIG` are in `nfl_manager.data.play_config`.
+The model itself uses those shared defaults unless a config is supplied at fit
+time.
+
 Tune full-play outcome shrinkage on 2016 and 2017, with each fold trained only
 on earlier seasons. Choose among 10, 50 and 200 by pooled cumulative Brier score
 for signed-gain thresholds from -99 through 99, breaking exact ties toward the

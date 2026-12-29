@@ -11,6 +11,7 @@ import pytest
 from nfl_manager.data import snap
 from nfl_manager.data.snap import (
     SnapState,
+    WholePlayOutcomeModel,
     apply_transition,
     audit_snap_coverage,
     evaluate_snap_outcomes,
@@ -159,12 +160,17 @@ def test_sample_preserves_whole_play_and_replays_with_explicit_seed(tmp_path: Pa
     records: Sequence[PlayRecord] = load_play_records(tmp_path, first_year=2015, last_year=2015)
     state = SnapState(down=3, yards_to_go=3, yardline_100=50, quarter=2, seconds_remaining=500, score_differential=0)
 
-    # WHEN the same model context is sampled with the same seed
-    first = sample_snap(records, state, call="dropback", seed=17, k=50)
-    second = sample_snap(records, state, call="dropback", seed=17, k=50)
+    # WHEN one fitted model samples multiple calls and the wrapper repeats a sample
+    model = WholePlayOutcomeModel.fit(records)
+    first = model.sample(state, call="dropback", seed=17, k=50)
+    second = model.sample(state, call="dropback", seed=17, k=50)
+    rush = model.sample(state, call="rush", seed=18, k=50)
+    wrapped = sample_snap(records, state, call="dropback", seed=17, k=50)
 
-    # THEN the complete result and transition repeat exactly
+    # THEN the fitted model replays, supports another call, and matches the wrapper
     assert first == second
+    assert wrapped == first
+    assert rush["outcome"]["yards_gained"] in {4, -2}
     assert first["outcome"]["yards_gained"] == EXPECTED_GAIN
     assert first["outcome"]["complete_pass"] is True
     assert first["metadata"]["seed"] == EXPECTED_SEED

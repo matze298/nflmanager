@@ -9,279 +9,57 @@ import random
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING
 
 import duckdb
+
+from nfl_manager.data.play_config import DEFAULT_CONFIG
+from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] -- preserve snap module compatibility exports.
+    BootstrapGameCount,
+    CandidateScore,
+    DataQualityReport,
+    DeltaInterval,
+    Donor,
+    GameBootstrap,
+    Outcome,
+    PlayRecord,
+    QualitySeason,
+    SampleMetadata,
+    SeasonEvaluation,
+    SnapError,
+    SnapEvaluationReport,
+    SnapResult,
+    SnapState,
+    StateRecord,
+    SupportEntry,
+    Transition,
+    ValidationFold,
+    ValidationScores,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-FIRST_SEASON = 1999
-VALIDATION_SEASONS = (2016, 2017)
-FIRST_EVALUATION_SEASON = 2018
-PROVISIONAL_SEASON = 2026
-SHRINKAGE_CANDIDATES = (10, 50, 200)
 GAIN_THRESHOLDS = tuple(range(-99, 100))
-MODEL_VERSION = "whole-play-hierarchical-v1"
-BOOTSTRAP_REPLICATES = 10_000
-BOOTSTRAP_SEED = 20261228
 FOURTH_DOWN = 4
-LATE_HALF_SECONDS = 120
-DISTANCE_SHORT = 3
-DISTANCE_MEDIUM = 6
-DISTANCE_LONG = 10
-FIELD_RED_ZONE = 10
-FIELD_TWENTY = 20
-FIELD_MIDFIELD = 50
-FIELD_OWN_TERRITORY = 80
-ERROR_DOWN = "Down must be between 1 and 4."
-ERROR_DISTANCE = "Yards to go must be positive."
-ERROR_FIELD = "Field position must be between the 1 and 99."
-ERROR_QUARTER = "The first snap model supports regulation quarters 1 through 4."
-ERROR_CLOCK = "Seconds remaining cannot be negative."
-ERROR_CALL = "Call must be 'rush' or 'dropback'."
-ERROR_SHRINKAGE = "Shrinkage k must be positive."
-ERROR_TURNOVER_TD = "A turnover-return touchdown needs an unsupported return transition."
-ERROR_NO_OUTCOMES = "No supported whole-play outcomes were found."
-ERROR_EVALUATION_RANGE = "Evaluation requires training from 1999 and held-out seasons from 2018."
-
-
-class SnapError(ValueError):
-    """Raised when a snap model or transition cannot be used."""
-
-
-@dataclass(frozen=True)
-class SnapState:
-    """Explicit pre-snap state, relative to the offense."""
-
-    down: int
-    yards_to_go: int
-    yardline_100: int
-    quarter: int
-    seconds_remaining: int
-    score_differential: int
-
-    def __post_init__(self) -> None:
-        """Validate supported regulation scrimmage states.
-
-        Raises:
-            SnapError: A state field falls outside the supported snap domain.
-        """
-        if self.down not in range(1, 5):
-            raise SnapError(ERROR_DOWN)
-        if self.yards_to_go < 1:
-            raise SnapError(ERROR_DISTANCE)
-        if self.yardline_100 not in range(1, 100):
-            raise SnapError(ERROR_FIELD)
-        if self.quarter not in range(1, 5):
-            raise SnapError(ERROR_QUARTER)
-        if self.seconds_remaining < 0:
-            raise SnapError(ERROR_CLOCK)
-
-
-@dataclass(frozen=True)
-class PlayRecord:
-    """One eligible historical play with linked outcome fields."""
-
-    season: int
-    game_id: str
-    play_id: int
-    down: int
-    yards_to_go: int
-    yardline_100: int
-    quarter: int
-    half_seconds_remaining: int
-    score_differential: int
-    call: str
-    yards_gained: int
-    complete_pass: bool
-    sack: bool
-    scramble: bool
-    interception: bool
-    fumble_lost: bool
-    touchdown: bool
-
-
-class Outcome(TypedDict):
-    """The sampled joint play outcome."""
-
-    yards_gained: int
-    complete_pass: bool
-    sack: bool
-    scramble: bool
-    interception: bool
-    fumble_lost: bool
-    touchdown: bool
-
-
-class StateRecord(TypedDict):
-    """Pre-snap state serialized for the next transition."""
-
-    down: int
-    yards_to_go: int
-    yardline_100: int
-    quarter: int
-    seconds_remaining: int
-    score_differential: int
-
-
-class Transition(TypedDict):
-    """Rule effects produced by a sampled play."""
-
-    terminal: bool
-    points: int
-    possession_changed: bool
-    next_state: StateRecord | None
-
-
-class SupportEntry(TypedDict):
-    """Observed sample count at one context level."""
-
-    level: str
-    records: int
-
-
-class Donor(TypedDict):
-    """Stable source identity of one sampled play."""
-
-    season: int
-    game_id: str
-    play_id: int
-
-
-class SampleMetadata(TypedDict):
-    """Model, random seed, shrinkage, and donor support information."""
-
-    model_version: str
-    seed: int
-    shrinkage_k: int
-    selected_support_level: str
-    support_path: list[SupportEntry]
-    donor: Donor
-
-
-class DeltaInterval(TypedDict):
-    """Point estimate and paired percentile limits."""
-
-    estimate: float
-    lower: float
-    upper: float
-
-
-class BootstrapGameCount(TypedDict):
-    """Number of held-out games in one season."""
-
-    season: int
-    games: int
-
-
-class GameBootstrap(TypedDict):
-    """Paired season-stratified game bootstrap report."""
-
-    method: str
-    replicates: int
-    seed: int
-    confidence_level: float
-    delta_definition: str
-    games_by_season: list[BootstrapGameCount]
-    interval: DeltaInterval | None
-
-
-class ValidationFold(TypedDict):
-    """One rolling shrinkage validation fold."""
-
-    season: int
-    training_through: int
-    plays: int
-
-
-class CandidateScore(TypedDict):
-    """Pooled cumulative gain Brier score for a shrinkage candidate."""
-
-    k: int
-    brier: float
-
-
-class ValidationScores(TypedDict):
-    """Fold and candidate-score details used to select shrinkage."""
-
-    seasons: list[ValidationFold]
-    candidate_ks: list[int]
-    pooled_cumulative_gain_brier: list[CandidateScore]
-
-
-class QualitySeason(TypedDict):
-    """Per-season admitted and quarantined snap counts."""
-
-    season: int
-    eligible: int
-    missing_gain: int
-    unsupported_return: int
-    multiple_turnover: int
-    turnover_touchdown: int
-    ambiguous_call: int
-    safety: int
-    supported: int
-
-
-class DataQualityReport(TypedDict):
-    """Internal consistency quarantine counts."""
-
-    description: str
-    seasons: list[QualitySeason]
-
-
-class SeasonEvaluation(TypedDict):
-    """Annual held-out cumulative gain scores and support."""
-
-    season: int
-    plays: int
-    call_only_cumulative_gain_brier: float
-    cumulative_gain_brier: float
-    context_minus_call_only: float
-    full_context_coverage: float
-    provisional: bool
-
-
-class SnapEvaluationReport(TypedDict):
-    """Shrinkage validation, rolling evaluation, and provenance report."""
-
-    method: str
-    model_version: str
-    training_start: int
-    input_sha256: dict[str, str]
-    validation: ValidationScores
-    selected_outcome_k: int
-    data_quality: DataQualityReport
-    paired_game_bootstrap: GameBootstrap
-    evaluation: list[SeasonEvaluation]
-    limitations: list[str]
-
-
-class SnapResult(TypedDict):
-    """One sampled outcome and its rule transition."""
-
-    outcome: Outcome
-    transition: Transition
-    metadata: SampleMetadata
-
+MODEL_VERSION = "whole-play-hierarchical-v1"
 
 type GameLoss = tuple[int, str, int, float, float]
 
 
-@dataclass
-class _WholePlayOutcomeModel:
+@dataclass(frozen=True)
+class WholePlayOutcomeModel:
     """Fitted context-indexed distribution used to score and sample whole plays."""
 
-    by_call: dict[str, list[PlayRecord]]
-    by_down: dict[tuple[str, int], list[PlayRecord]]
-    by_distance: dict[tuple[str, int, str], list[PlayRecord]]
-    by_field: dict[tuple[str, int, str, str], list[PlayRecord]]
-    by_context: dict[tuple[str, int, str, str, str, str], list[PlayRecord]]
-    sorted_gains: dict[tuple[str, object], list[int]]
+    _by_call: dict[str, list[PlayRecord]]
+    _by_down: dict[tuple[str, int], list[PlayRecord]]
+    _by_distance: dict[tuple[str, int, str], list[PlayRecord]]
+    _by_field: dict[tuple[str, int, str, str], list[PlayRecord]]
+    _by_context: dict[tuple[str, int, str, str, str, str], list[PlayRecord]]
+    _sorted_gains: dict[tuple[str, object], list[int]]
 
     @classmethod
-    def fit(cls, records: list[PlayRecord]) -> _WholePlayOutcomeModel:
+    def fit(cls, records: list[PlayRecord]) -> WholePlayOutcomeModel:
         """Index whole-play outcomes by progressively finer pre-snap context.
 
         Returns:
@@ -310,20 +88,32 @@ class _WholePlayOutcomeModel:
         sorted_gains = {key: sorted(record.yards_gained for record in value) for key, value in all_groups.items()}
         return cls(by_call, by_down, by_distance, by_field, by_context, sorted_gains)
 
-    def groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
+    def _groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
         """Return full-context through call-only groups in backoff order."""
         distance = _distance_bin(state.yards_to_go)
         field = _field_bin(state.yardline_100)
         half, score = _game_context(state.seconds_remaining, state.score_differential)
         return [
-            ("context", self.by_context.get((call, state.down, distance, field, half, score), [])),
-            ("field", self.by_field.get((call, state.down, distance, field), [])),
-            ("distance", self.by_distance.get((call, state.down, distance), [])),
-            ("down", self.by_down.get((call, state.down), [])),
-            ("call", self.by_call.get(call, [])),
+            ("context", self._by_context.get((call, state.down, distance, field, half, score), [])),
+            ("field", self._by_field.get((call, state.down, distance, field), [])),
+            ("distance", self._by_distance.get((call, state.down, distance), [])),
+            ("down", self._by_down.get((call, state.down), [])),
+            ("call", self._by_call.get(call, [])),
         ]
 
-    def cdf(self, state: SnapState, call: str, k: int | None) -> list[float]:
+    def has_context(self, state: SnapState, call: str) -> bool:
+        """Return whether the exact state and call have observed support."""
+        return bool(self._by_context.get(_context_key(state, call)))
+
+    def sample(self, state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
+        """Sample a joint play outcome and its rule transition.
+
+        Returns:
+            The outcome, transition, and sampling metadata.
+        """
+        return _sample_model(self, state, call=call, seed=seed, k=k)
+
+    def _cdf(self, state: SnapState, call: str, k: int | None) -> list[float]:
         """Return the exact mixture CDF over signed gains at all thresholds.
 
         Returns:
@@ -332,8 +122,8 @@ class _WholePlayOutcomeModel:
         Raises:
             SnapError: The selected call has no historical support.
         """
-        groups = self.groups_for(state, call)
-        call_gains = self.sorted_gains.get(("call", call), [])
+        groups = self._groups_for(state, call)
+        call_gains = self._sorted_gains.get(("call", call), [])
         if not call_gains:
             message = f"No historical support for the {call} call."
             raise SnapError(message)
@@ -343,7 +133,7 @@ class _WholePlayOutcomeModel:
         for group_name, group_records in reversed(groups[:-1]):
             if not group_records:
                 continue
-            gains = self.sorted_gains[group_name, _group_key(state, call, group_name)]
+            gains = self._sorted_gains[group_name, _group_key(state, call, group_name)]
             n = len(gains)
             cdf = [
                 (bisect_right(gains, threshold) + k * parent) / (n + k)
@@ -353,31 +143,15 @@ class _WholePlayOutcomeModel:
 
 
 def _distance_bin(value: int) -> str:
-    if value == 1:
-        return "1"
-    if value <= DISTANCE_SHORT:
-        return "2-3"
-    if value <= DISTANCE_MEDIUM:
-        return "4-6"
-    if value <= DISTANCE_LONG:
-        return "7-10"
-    return "11+"
+    return DEFAULT_CONFIG.distance_bin(value)
 
 
 def _field_bin(value: int) -> str:
-    if value <= FIELD_RED_ZONE:
-        return "1-10"
-    if value <= FIELD_TWENTY:
-        return "11-20"
-    if value <= FIELD_MIDFIELD:
-        return "21-50"
-    if value <= FIELD_OWN_TERRITORY:
-        return "51-80"
-    return "81-99"
+    return DEFAULT_CONFIG.field_bin(value)
 
 
 def _game_context(seconds: int, score: int) -> tuple[str, str]:
-    half = "late" if seconds <= LATE_HALF_SECONDS else "early"
+    half = "late" if seconds <= DEFAULT_CONFIG.late_half_seconds else "early"
     score_state = "trailing" if score < 0 else "leading" if score > 0 else "tied"
     return half, score_state
 
@@ -429,8 +203,8 @@ def load_play_records(source_dir: Path, *, first_year: int, last_year: int) -> l
     Raises:
         SnapError: The season range, files, or supported play sample is invalid.
     """
-    if first_year < FIRST_SEASON or last_year < first_year:
-        message = f"Season range must begin at {FIRST_SEASON} and be ordered."
+    if first_year < DEFAULT_CONFIG.first_season or last_year < first_year:
+        message = f"Season range must begin at {DEFAULT_CONFIG.first_season} and be ordered."
         raise SnapError(message)
     paths = [source_dir / f"play_by_play_{year}.parquet" for year in range(first_year, last_year + 1)]
     missing = [path.name for path in paths if not path.is_file()]
@@ -488,7 +262,8 @@ def load_play_records(source_dir: Path, *, first_year: int, last_year: int) -> l
         for row in rows
     ]
     if not records:
-        raise SnapError(ERROR_NO_OUTCOMES)
+        message = "No supported whole-play outcomes were found."
+        raise SnapError(message)
     return records
 
 
@@ -565,7 +340,8 @@ def apply_transition(state: SnapState, *, yards_gained: int, turnover: bool, tou
         SnapError: A turnover-return touchdown requires unsupported return rules.
     """
     if turnover and touchdown:
-        raise SnapError(ERROR_TURNOVER_TD)
+        message = "A turnover-return touchdown needs an unsupported return transition."
+        raise SnapError(message)
     offense_yardline = max(0, min(100, state.yardline_100 - yards_gained))
     if touchdown:
         return {
@@ -614,17 +390,19 @@ def sample_snap(records: list[PlayRecord], state: SnapState, *, call: str, seed:
     """Sample one linked historical outcome and apply its simple transition.
 
     Returns:
-        A complete joint play outcome, transition, support path, and donor ID.
-
-    Raises:
-        SnapError: Call, shrinkage, or historical call support is invalid.
+        The outcome, transition, and sampling metadata.
     """
+    return WholePlayOutcomeModel.fit(records).sample(state, call=call, seed=seed, k=k)
+
+
+def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
     if call not in {"rush", "dropback"}:
-        raise SnapError(ERROR_CALL)
+        message = "Call must be 'rush' or 'dropback'."
+        raise SnapError(message)
     if k <= 0:
-        raise SnapError(ERROR_SHRINKAGE)
-    model = _WholePlayOutcomeModel.fit(records)
-    groups = model.groups_for(state, call)
+        message = "Shrinkage k must be positive."
+        raise SnapError(message)
+    groups = model._groups_for(state, call)  # ruff: ignore[private-member-access] -- sampler implementation uses its private index.
     if not groups[-1][1]:
         message = f"No historical support for the {call} call."
         raise SnapError(message)
@@ -673,7 +451,7 @@ def sample_snap(records: list[PlayRecord], state: SnapState, *, call: str, seed:
 
 
 def _yard_brier(
-    model: _WholePlayOutcomeModel,
+    model: WholePlayOutcomeModel,
     record: PlayRecord,
     k: int | None,
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]],
@@ -689,7 +467,7 @@ def _yard_brier(
     game_context = _game_context(state.seconds_remaining, state.score_differential)
     key = (record.call, state.down, state.yards_to_go, state.yardline_100, game_context, k)
     if key not in cache:
-        cdf = model.cdf(state, record.call, k)
+        cdf = model._cdf(state, record.call, k)  # ruff: ignore[private-member-access] -- evaluation implementation uses its private index.
         prefix_probability = [0.0]
         prefix_square = [0.0]
         for probability in cdf:
@@ -745,7 +523,7 @@ def paired_game_bootstrap(game_losses: list[GameLoss]) -> GameBootstrap:
         estimate = (context_total - baseline_total) / total_plays
         samples: list[float] = []
         draw_index = 0
-        for _replicate in range(BOOTSTRAP_REPLICATES):
+        for _replicate in range(DEFAULT_CONFIG.bootstrap_replicates):
             sample, draw_index = _bootstrap_delta_sample(seasons, draw_index)
             samples.append(sample)
         interval = {
@@ -755,8 +533,8 @@ def paired_game_bootstrap(game_losses: list[GameLoss]) -> GameBootstrap:
         }
     return {
         "method": "paired season-stratified game bootstrap with replacement",
-        "replicates": BOOTSTRAP_REPLICATES,
-        "seed": BOOTSTRAP_SEED,
+        "replicates": DEFAULT_CONFIG.bootstrap_replicates,
+        "seed": DEFAULT_CONFIG.bootstrap_seed,
         "confidence_level": 0.95,
         "delta_definition": "context minus call-only",
         "games_by_season": [{"season": season, "games": len(games)} for season, games in seasons.items()],
@@ -776,7 +554,7 @@ def _bootstrap_delta_sample(seasons: dict[int, list[GameLoss]], starting_draw_in
     draw_index = starting_draw_index
     for games in seasons.values():
         for _game in games:
-            sampled = games[_bootstrap_draw_index(BOOTSTRAP_SEED, draw_index, len(games))]
+            sampled = games[_bootstrap_draw_index(DEFAULT_CONFIG.bootstrap_seed, draw_index, len(games))]
             baseline_total += sampled[3]
             context_total += sampled[4]
             play_total += sampled[2]
@@ -795,7 +573,7 @@ def _score_evaluation_season(
     Returns:
         Annual score report and paired game loss sums.
     """
-    model = _WholePlayOutcomeModel.fit(training)
+    model = WholePlayOutcomeModel.fit(training)
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
     games: dict[str, list[float | int]] = {}
     for record in held_out:
@@ -813,21 +591,16 @@ def _score_evaluation_season(
     baseline = sum(losses[3] for losses in game_losses)
     context = sum(losses[4] for losses in game_losses)
     full_context = sum(
-        bool(
-            model.by_context.get(
-                _context_key(
-                    SnapState(
-                        record.down,
-                        record.yards_to_go,
-                        record.yardline_100,
-                        record.quarter,
-                        record.half_seconds_remaining,
-                        record.score_differential,
-                    ),
-                    record.call,
-                ),
-                [],
-            )
+        model.has_context(
+            SnapState(
+                record.down,
+                record.yards_to_go,
+                record.yardline_100,
+                record.quarter,
+                record.half_seconds_remaining,
+                record.score_differential,
+            ),
+            record.call,
         )
         for record in held_out
     )
@@ -839,7 +612,7 @@ def _score_evaluation_season(
             "cumulative_gain_brier": context / plays,
             "context_minus_call_only": (context - baseline) / plays,
             "full_context_coverage": full_context / plays,
-            "provisional": season == PROVISIONAL_SEASON,
+            "provisional": season == DEFAULT_CONFIG.provisional_season,
         },
         game_losses,
     )
@@ -849,7 +622,7 @@ def evaluate_snap_outcomes(
     source_dir: Path,
     destination: Path,
     *,
-    first_year: int = FIRST_SEASON,
+    first_year: int = DEFAULT_CONFIG.first_season,
     last_year: int = 2026,
 ) -> SnapEvaluationReport:
     """Tune full-play shrinkage on 2016-2017 and score later seasons.
@@ -860,28 +633,32 @@ def evaluate_snap_outcomes(
     Raises:
         SnapError: The requested range omits the required training or evaluation years.
     """
-    if first_year != FIRST_SEASON or last_year < FIRST_EVALUATION_SEASON:
-        raise SnapError(ERROR_EVALUATION_RANGE)
+    if first_year != DEFAULT_CONFIG.first_season or last_year < DEFAULT_CONFIG.first_evaluation_season:
+        message = "Evaluation requires training from 1999 and held-out seasons from 2018."
+        raise SnapError(message)
     records = load_play_records(source_dir, first_year=first_year, last_year=last_year)
-    validation: dict[int, float] = dict.fromkeys(SHRINKAGE_CANDIDATES, 0.0)
+    validation: dict[int, float] = dict.fromkeys(DEFAULT_CONFIG.shrinkage_candidates, 0.0)
     validation_plays = 0
     validation_folds: list[ValidationFold] = []
-    for season in VALIDATION_SEASONS:
+    for season in DEFAULT_CONFIG.validation_seasons:
         training = [record for record in records if first_year <= record.season < season]
         held_out = [record for record in records if record.season == season]
         if not training or not held_out:
             message = f"Validation season {season} lacks training or eligible held-out plays."
             raise SnapError(message)
-        model = _WholePlayOutcomeModel.fit(training)
+        model = WholePlayOutcomeModel.fit(training)
         cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
         validation_folds.append({"season": season, "training_through": season - 1, "plays": len(held_out)})
         validation_plays += len(held_out)
-        for k in SHRINKAGE_CANDIDATES:
+        for k in DEFAULT_CONFIG.shrinkage_candidates:
             validation[k] += sum(_yard_brier(model, record, k, cache) for record in held_out)
-    selected_k = min(SHRINKAGE_CANDIDATES, key=lambda value: (validation[value] / validation_plays, -value))
+    selected_k = min(
+        DEFAULT_CONFIG.shrinkage_candidates,
+        key=lambda value: (validation[value] / validation_plays, -value),
+    )
     evaluation: list[SeasonEvaluation] = []
     game_losses: list[GameLoss] = []
-    for season in range(FIRST_EVALUATION_SEASON, last_year + 1):
+    for season in range(DEFAULT_CONFIG.first_evaluation_season, last_year + 1):
         training = [record for record in records if record.season < season]
         held_out = [record for record in records if record.season == season]
         if not held_out:
@@ -899,9 +676,9 @@ def evaluate_snap_outcomes(
         },
         "validation": {
             "seasons": validation_folds,
-            "candidate_ks": list(SHRINKAGE_CANDIDATES),
+            "candidate_ks": list(DEFAULT_CONFIG.shrinkage_candidates),
             "pooled_cumulative_gain_brier": [
-                {"k": k, "brier": validation[k] / validation_plays} for k in SHRINKAGE_CANDIDATES
+                {"k": k, "brier": validation[k] / validation_plays} for k in DEFAULT_CONFIG.shrinkage_candidates
             ],
         },
         "selected_outcome_k": selected_k,
