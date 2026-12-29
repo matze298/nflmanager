@@ -95,6 +95,9 @@ class Transition(TypedDict):
 
     terminal: bool
     points: int
+    scoring_side: str | None
+    stopped: bool
+    reason: str | None
     possession_changed: bool
     next_state: StateRecord | None
 
@@ -196,8 +199,29 @@ class DataQualityReport(TypedDict):
     seasons: list[QualitySeason]
 
 
-class SeasonEvaluation(TypedDict):
-    """Annual held-out cumulative gain scores and support."""
+class FootballMetrics(TypedDict):
+    """Predicted and observed rates for one held-out snap cohort."""
+
+    predicted_mean_yards: float
+    observed_mean_yards: float
+    predicted_mean_yards_mae: float
+    predicted_conversion_rate: float
+    observed_conversion_rate: float
+    predicted_sack_rate: float
+    observed_sack_rate: float
+    predicted_turnover_rate: float
+    observed_turnover_rate: float
+    predicted_explosive_rate: float
+    observed_explosive_rate: float
+    predicted_touchdown_rate: float
+    observed_touchdown_rate: float
+    third_and_six_plays: float
+    third_and_six_predicted_conversion_rate: float | None
+    third_and_six_observed_conversion_rate: float | None
+
+
+class SeasonEvaluation(FootballMetrics):
+    """Annual held-out gain scores and football interpretation metrics."""
 
     season: int
     plays: int
@@ -227,5 +251,6 @@ class SnapResult(TypedDict):
     """One sampled outcome and its rule transition."""
 
     outcome: Outcome
+    donor_outcome: Outcome
     transition: Transition
     metadata: SampleMetadata

@@ -23,8 +23,10 @@ percentage. Dividing by 199 gives mean Brier loss per threshold: 0.01977 for
 the contextual model and 0.02013 for the call-only baseline, a difference of
 -0.000363 per threshold. This measures the quality of the predicted gain
 distribution. It does not say the model's yardage predictions miss by 0.072
-yards, nor does it report the percentage of snaps predicted exactly. Mean-yard
-error and prediction-interval coverage have not been evaluated here.
+yards, nor does it report the percentage of snaps predicted exactly. The
+separate [football metrics report](snap-metrics.md) now reports mean-gain MAE
+and predicted versus observed football rates; it does not report
+prediction-interval coverage.
 
 Annual values are:
 
@@ -59,12 +61,12 @@ The snap-specific audit found 878,180 eligible pre-snap records across
 Exclusion categories can overlap. QB scrambles with both dropback and rush
 flags remain dropbacks.
 
-This audit checks source consistency and supported transition shape. It does
-not validate each label against an independent source. An official-gamebook
-sample has not yet been checked, so this is not a certification of play-level
-labels. The held-out seasons were previously inspected by the five-class
-evaluation, so this is a retrospective extension rather than a pristine
-untouched holdout.
+This audit checks source consistency and supported transition shape. The
+adjacent-row transition replay and limited official-gamebook spot check are
+recorded separately in the [snap replay report](snap-replay.md). They provide
+some independent label evidence but do not certify every PBP label. The
+held-out seasons were previously inspected by the five-class evaluation, so
+this is a retrospective extension rather than a pristine untouched holdout.
 
 The sampler excludes returns, safeties, multi-turnover outcomes and turnovers
 marked as touchdowns because their return transition is unsupported. It retains

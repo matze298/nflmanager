@@ -36,12 +36,16 @@ from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] --
     ValidationFold,
     ValidationScores,
 )
+from nfl_manager.data.snap_metrics import score_football_metrics
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 GAIN_THRESHOLDS = tuple(range(-99, 100))
 FOURTH_DOWN = 4
+GOAL_LINE = 100
+TOUCHDOWN_POINTS = 6
+SAFETY_POINTS = 2
 MODEL_VERSION = "whole-play-hierarchical-v1"
 
 type GameLoss = tuple[int, str, int, float, float]
@@ -330,28 +334,66 @@ def audit_snap_coverage(source_dir: Path, *, first_year: int, last_year: int) ->
     ]
 
 
-def apply_transition(state: SnapState, *, yards_gained: int, turnover: bool, touchdown: bool) -> Transition:
+def apply_transition(
+    state: SnapState,
+    *,
+    yards_gained: int,
+    turnover: bool,
+    touchdown: bool | None = None,
+    turnover_spot: int | None = None,
+) -> Transition:
     """Apply first-down, field-position, possession, and terminal-score rules.
 
     Returns:
         Terminal status, points, possession change, and the next state when any.
 
+    Note:
+        The optional touchdown argument is retained for call compatibility. It is ignored
+        because touchdown status is derived from the current field position and gain.
+
     Raises:
-        SnapError: A turnover-return touchdown requires unsupported return rules.
+        SnapError: An explicit turnover spot falls outside the supported field.
     """
-    if turnover and touchdown:
-        message = "A turnover-return touchdown needs an unsupported return transition."
+    del touchdown  # The donor label is preserved separately and cannot determine this snap's score.
+    if turnover and turnover_spot is not None and turnover_spot not in range(1, 100):
+        message = "A turnover spot must be between the 1 and 99."
         raise SnapError(message)
-    offense_yardline = max(0, min(100, state.yardline_100 - yards_gained))
-    if touchdown:
+    offense_yardline = state.yardline_100 - yards_gained
+    if not turnover and offense_yardline <= 0:
         return {
             "terminal": True,
-            "points": 6,
+            "points": TOUCHDOWN_POINTS,
+            "scoring_side": "offense",
+            "stopped": False,
+            "reason": None,
+            "possession_changed": False,
+            "next_state": None,
+        }
+    if not turnover and offense_yardline >= GOAL_LINE:
+        return {
+            "terminal": True,
+            "points": SAFETY_POINTS,
+            "scoring_side": "defense",
+            "stopped": False,
+            "reason": None,
             "possession_changed": False,
             "next_state": None,
         }
     if turnover or (state.down == FOURTH_DOWN and yards_gained < state.yards_to_go):
-        opponent_yardline = max(1, min(99, 100 - offense_yardline))
+        if turnover:
+            if turnover_spot is None:
+                return {
+                    "terminal": False,
+                    "points": 0,
+                    "scoring_side": None,
+                    "stopped": True,
+                    "reason": "A turnover needs an explicit new-possession yardline spot.",
+                    "possession_changed": True,
+                    "next_state": None,
+                }
+            opponent_yardline = turnover_spot
+        else:
+            opponent_yardline = max(1, min(99, 100 - offense_yardline))
         next_state = SnapState(
             down=1,
             yards_to_go=min(10, opponent_yardline),
@@ -363,11 +405,14 @@ def apply_transition(state: SnapState, *, yards_gained: int, turnover: bool, tou
         return {
             "terminal": False,
             "points": 0,
+            "scoring_side": None,
+            "stopped": False,
+            "reason": None,
             "possession_changed": True,
             "next_state": _state_record(next_state),
         }
     if yards_gained >= state.yards_to_go:
-        down, distance = 1, min(10, offense_yardline)
+        down, distance = 1, min(10, max(1, offense_yardline))
     else:
         down, distance = state.down + 1, state.yards_to_go - yards_gained
     next_state = SnapState(
@@ -381,6 +426,9 @@ def apply_transition(state: SnapState, *, yards_gained: int, turnover: bool, tou
     return {
         "terminal": False,
         "points": 0,
+        "scoring_side": None,
+        "stopped": False,
+        "reason": None,
         "possession_changed": False,
         "next_state": _state_record(next_state),
     }
@@ -421,7 +469,7 @@ def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, 
     if selected.interception and selected.fumble_lost:
         message = "Sampled a multiple-turnover play that this snap model does not support."
         raise SnapError(message)
-    outcome: Outcome = {
+    donor_outcome: Outcome = {
         "yards_gained": selected.yards_gained,
         "complete_pass": selected.complete_pass,
         "sack": selected.sack,
@@ -430,14 +478,25 @@ def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, 
         "fumble_lost": selected.fumble_lost,
         "touchdown": selected.touchdown,
     }
+    effective_yards_gained = selected.yards_gained
+    if not (selected.interception or selected.fumble_lost):
+        effective_yards_gained = max(
+            state.yardline_100 - GOAL_LINE,
+            min(state.yardline_100, selected.yards_gained),
+        )
     transition = apply_transition(
         state,
-        yards_gained=selected.yards_gained,
+        yards_gained=effective_yards_gained,
         turnover=selected.interception or selected.fumble_lost,
-        touchdown=selected.touchdown,
     )
+    outcome: Outcome = {
+        **donor_outcome,
+        "yards_gained": effective_yards_gained,
+        "touchdown": transition["scoring_side"] == "offense",
+    }
     return {
         "outcome": outcome,
+        "donor_outcome": donor_outcome,
         "transition": transition,
         "metadata": {
             "model_version": MODEL_VERSION,
@@ -613,6 +672,7 @@ def _score_evaluation_season(
             "context_minus_call_only": (context - baseline) / plays,
             "full_context_coverage": full_context / plays,
             "provisional": season == DEFAULT_CONFIG.provisional_season,
+            **score_football_metrics(model, held_out, selected_k),
         },
         game_losses,
     )
