@@ -23,9 +23,6 @@ type PlayRow = tuple[Any, ...]
 type CallKey = tuple[int, str, str, str, str]
 type EventKey = tuple[str, int, str, str]
 
-FIRST_EVALUATION_YEAR = DEFAULT_CONFIG.first_evaluation_season
-PROVISIONAL_EVALUATION_YEAR = DEFAULT_CONFIG.provisional_season
-LATE_HALF_SECONDS = DEFAULT_CONFIG.late_half_seconds
 SHRINKAGE_K = 50
 EXPLOSIVE_YARDS = 20
 EVENTS = ("turnover", "touchdown", "sack", "explosive", "other")
@@ -101,7 +98,7 @@ def _field(value: int) -> str:
 def _context(row: PlayRow) -> CallKey:
     down, distance, field, seconds, score = int(row[3]), int(row[4]), int(row[5]), float(row[7]), int(row[8])
     state = "trail" if score < 0 else "ahead" if score > 0 else "tied"
-    half = "late" if seconds <= LATE_HALF_SECONDS else "early"
+    half = "late" if seconds <= DEFAULT_CONFIG.late_half_seconds else "early"
     return down, _distance(distance), _field(field), half, state
 
 
@@ -394,7 +391,7 @@ def evaluate(
         ],
     }
     all_game_losses: list[GameLoss] = []
-    for test_year in range(max(first_year + 1, FIRST_EVALUATION_YEAR), final_year + 1):
+    for test_year in range(max(first_year + 1, DEFAULT_CONFIG.first_evaluation_season), final_year + 1):
         train = [row for row in rows if first_year <= int(row[0]) < test_year]
         test = [row for row in rows if int(row[0]) == test_year]
         if test:
@@ -402,7 +399,7 @@ def evaluate(
             game_losses = _game_losses(test, counts, call_k=selected_call_k, outcome_k=selected_outcome_k)
             report["evaluation_years"].append(_season_report(test_year, game_losses))
             all_game_losses.extend(game_losses)
-    if any(season["season"] == PROVISIONAL_EVALUATION_YEAR for season in report["evaluation_years"]):
+    if any(season["season"] == DEFAULT_CONFIG.provisional_season for season in report["evaluation_years"]):
         report["limitations"].append("The 2026 evaluation describes the current archive snapshot and is provisional.")
     total_plays = sum(season["plays"] for season in report["evaluation_years"])
     report["evaluation_pooled"]["plays"] = total_plays
