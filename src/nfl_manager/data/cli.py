@@ -23,6 +23,7 @@ from nfl_manager.data.schedules import (
     validate_seasons,
     write_fixtures,
 )
+from nfl_manager.data.snap import SnapError, SnapState, evaluate_snap_outcomes, load_play_records, sample_snap
 from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
@@ -39,6 +40,7 @@ def _report_error(
         | QbForecastError
         | PlayDataError
         | PlayModelError
+        | SnapError
     ),
 ) -> NoReturn:
     """Print a command error and exit with a failure status.
@@ -258,3 +260,50 @@ def play_model_evaluate(
     except (OSError, PlayModelError) as error:
         _report_error(error)
     typer.echo(json.dumps({"output": str(output), "evaluation_years": len(result["evaluation_years"])}, indent=2))
+
+
+@app.command("snap-evaluate")
+def snap_evaluate(
+    source_dir: Annotated[Path, typer.Option(help="Directory containing local play_by_play_YEAR.parquet files.")],
+    output: Annotated[Path, typer.Option(help="Output JSON outcome evaluation path.")],
+    first_year: Annotated[
+        int, typer.Option(help="First training year; the validation protocol starts in 1999.")
+    ] = 1999,
+    last_year: Annotated[int, typer.Option(help="Last season to score; the 2026 snapshot is provisional.")] = 2026,
+) -> None:
+    """Tune full-play outcome shrinkage on 2016-2017 and score 2018 onward."""
+    try:
+        result = evaluate_snap_outcomes(source_dir, output, first_year=first_year, last_year=last_year)
+    except (OSError, SnapError) as error:
+        _report_error(error)
+    typer.echo(json.dumps({"output": str(output), "selected_outcome_k": result["selected_outcome_k"]}, indent=2))
+
+
+@app.command("snap")
+def snap(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] -- each field is a direct command input.
+    source_dir: Annotated[Path, typer.Option(help="Directory containing local play_by_play_YEAR.parquet files.")],
+    call: Annotated[str, typer.Option(help="Chosen play call: rush or dropback.")],
+    down: Annotated[int, typer.Option(help="Pre-snap down, 1 through 4.")],
+    yards_to_go: Annotated[int, typer.Option(help="Pre-snap distance to the line to gain.")],
+    yardline_100: Annotated[int, typer.Option(help="Pre-snap yards to the opponent goal line.")],
+    quarter: Annotated[int, typer.Option(help="Regulation quarter, 1 through 4.")],
+    seconds_remaining: Annotated[int, typer.Option(help="Seconds remaining in the half.")],
+    score_differential: Annotated[int, typer.Option(help="Offense score minus defense score.")],
+    seed: Annotated[int, typer.Option(help="Explicit deterministic sampling seed.")],
+    shrinkage_k: Annotated[int, typer.Option(help="Outcome shrinkage selected by snap-evaluate.")],
+    first_year: Annotated[int, typer.Option(help="First local training season.")] = 1999,
+    last_year: Annotated[int, typer.Option(help="Last local training season.")] = 2026,
+) -> None:
+    """Sample one supported whole-play outcome and apply the basic snap transition."""
+    try:
+        records = load_play_records(source_dir, first_year=first_year, last_year=last_year)
+        result = sample_snap(
+            records,
+            SnapState(down, yards_to_go, yardline_100, quarter, seconds_remaining, score_differential),
+            call=call,
+            seed=seed,
+            k=shrinkage_k,
+        )
+    except (OSError, SnapError) as error:
+        _report_error(error)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True))
