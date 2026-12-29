@@ -22,6 +22,13 @@ week against weekly player sums, then independently check a sample against
 official gamebooks. Explain differences by play ID before admitting a season.
 Keep official stats separate from the filtered modeling sample.
 
+The snap sampler now quarantines missing gains, non-scramble call-flag
+conflicts, returns, safeties, multiple-turnover plays and turnover touchdowns,
+and reports their counts. The 1999-2026 internal audit found no missing gains,
+two call conflicts, 8,968 returns, 307 safeties, 71 multiple-turnover plays and
+1,853 turnover touchdowns. This does not replace the independent
+official-gamebook sample, which remains outstanding.
+
 Start with regulation downs 1–4 with a known offense, clock, score, field
 position and positive yards to go. Exclude tries, kicks, administrative
 events, penalties, nullified plays, spikes and kneels. Count exclusions by
@@ -37,22 +44,27 @@ It compares a down-only call estimate with a contextual estimate, and a
 call-only event estimate with a contextual event estimate. It uses rolling
 prior seasons from 1999 and reports held-out Brier scores from 2018 through
 the current season. The 2026 score is provisional because the season is in
-progress. The current shrinkage value is fixed at 50. Model definitions and
-the 2018–2026 results are in the [evaluation record](../research/play-model-evaluation.md).
+progress. The call and five-class event models each selected k=10 on
+2016-2017 validation. The separate full-play outcome sampler selected k=200.
+Model definitions and results are in the
+[five-class evaluation](../research/play-model-evaluation.md) and
+[full-play evaluation](../research/play-snap-model.md).
 
 Use Python for fitting and sampling. Fit the automated dropback probability
-separately from the outcome distribution given the chosen call. The baseline
-uses down alone for calls and call alone for outcomes. The candidate adds
-context through nested groups, from coarse to fine. This nested sampler is the
-planned next model; the shipped evaluator currently uses one contextual cell
-shrunk directly toward the baseline. Its exact features and scores are in the
-[application guide](../app/play-model.md) and [evaluation record](../research/play-model-evaluation.md).
+separately from the outcome distribution given the chosen call. The call
+evaluator uses one contextual cell shrunk directly toward the down baseline.
+The [single-snap sampler](../app/play-snap.md) is now implemented and samples
+one whole historical outcome through nested context groups, preserving linked
+gain, completion, sack, scramble, turnover and touchdown fields. It accepts a
+chosen rush or dropback and applies basic down, field-position, first-down,
+possession and terminal touchdown rules. It does not simulate time, drives or
+returns.
 
 1. Down and yards to go (1, 2–3, 4–6, 7–10, 11+).
 2. Yards to the opponent goal (1–10, 11–20, 21–50, 51–80, 81–99).
 3. Half, final two minutes of the half, and offense trailing, tied or ahead.
 
-At each level mix the local empirical distribution with its parent.
+At each level mix the local empirical distribution with its parent:
 
 ```text
 P(event | group) = (count(event in group) + k × P(event | parent)) / (n + k)
@@ -74,25 +86,33 @@ report their frequency. Stop unsupported transitions explicitly.
 
 ## 4. Decide whether context helps
 
-Keep the initial reported comparison at fixed `k=50`. Next select k separately
-for calls and outcomes from 10, 50, 200 using pooled 2016 and 2017 errors,
-training through the previous year. Break ties toward larger k. Then freeze
-the specification and report annual diagnostics for 2018 through the latest
-available season. Keep any in-season target provisional. Record prior
-exposure to QB results for those years in the [architecture record](architecture.md).
+The earlier comparison fixed k=50. The call and five-class event evaluator now
+selects k separately from 10, 50, 200 using pooled 2016 and 2017 errors,
+training through the previous year; both selected 10. The full-play sampler
+independently selects outcome k=200 by cumulative gain Brier score. Keep
+annual diagnostics through the latest available season, and label an in-season
+target provisional. Record prior exposure to QB results for those years in
+the [architecture record](architecture.md).
 
 Score calls with mean squared probability error (Brier score). Score gain
 distributions by summing Brier scores for gain at most each integer yard
-threshold from −99 to 99, averaged over plays. Use exact mixture probabilities
-for scoring. Compare on identical supported plays, reporting coverage.
+threshold from -99 to 99, averaged over plays. Use exact mixture probabilities
+for scoring. The full-play outcome sampler selects k=200 on pooled 2016-2017
+validation and scores lower than the call-only baseline in every season from
+2018 through 2026. See the [full-play evaluation record](../research/play-snap-model.md).
+This retrospective evaluation does not erase the earlier exposure of those
+seasons during five-class model selection. Compare only identical supported
+plays and report coverage.
 Check calibration of conversions, turnovers, sacks, touchdowns and gains
 of 20+ yards by call, down and field zone. Exclude post-snap features,
 including realized yards, expected points added and final scores, from inputs.
 
-Resample games within season 2,000 times with seed 42. Prefer each candidate
-only if the paired 95% interval for its mean score minus baseline lies below
-zero. Report annual regressions and sparse groups. A win here supports
-single-play prediction only.
+For the full-play scores, a paired season-stratified game bootstrap now uses
+10,000 replicates and seed 20261228. The pooled context-minus-call-only
+cumulative gain Brier delta is -0.07224 with 95% interval [-0.07425, -0.07026].
+The interval conditions on the selected k and fitted predictions. Report
+annual regressions and sparse groups. A win supports single-play prediction
+only.
 
 ## 5. Advance from snaps to games
 

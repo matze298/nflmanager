@@ -11,30 +11,21 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import duckdb
 
+from nfl_manager.data.play_config import DEFAULT_CONFIG
+
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from nfl_manager.data.play_interfaces import CandidateScore, DeltaInterval
+    from nfl_manager.data.play_interfaces import ValidationFold as ValidationSeasonReport
 
 type PlayRow = tuple[Any, ...]
 type CallKey = tuple[int, str, str, str, str]
 type EventKey = tuple[str, int, str, str]
 
-FIRST_EVALUATION_YEAR = 2018
-PROVISIONAL_EVALUATION_YEAR = 2026
-LATE_HALF_SECONDS = 120
 SHRINKAGE_K = 50
-CANDIDATE_KS = (10, 50, 200)
-VALIDATION_YEARS = (2016, 2017)
 EXPLOSIVE_YARDS = 20
-DISTANCE_SHORT = 3
-DISTANCE_MEDIUM = 6
-DISTANCE_LONG = 10
-FIELD_RED_ZONE = 10
-FIELD_20 = 20
-FIELD_MIDFIELD = 50
-FIELD_OWN_TERRITORY = 80
 EVENTS = ("turnover", "touchdown", "sack", "explosive", "other")
-BOOTSTRAP_REPLICATES = 10_000
-BOOTSTRAP_SEED = 20261228
 type GameLoss = tuple[int, str, int, float, float, float, float]
 
 
@@ -47,21 +38,6 @@ class SeasonReport(TypedDict):
     call_brier_context: float
     outcome_brier_call: float
     outcome_brier_context: float
-
-
-class ValidationSeasonReport(TypedDict):
-    """Eligible play count and training cutoff for one validation fold."""
-
-    season: int
-    training_through: int
-    plays: int
-
-
-class CandidateScore(TypedDict):
-    """Pooled Brier score for one shrinkage candidate."""
-
-    k: int
-    brier: float
 
 
 class ValidationReport(TypedDict):
@@ -81,14 +57,6 @@ class PooledEvaluationReport(TypedDict):
     call_brier_context: float | None
     outcome_brier_call: float | None
     outcome_brier_context: float | None
-
-
-class DeltaInterval(TypedDict):
-    """Point estimate and percentile interval for a paired score delta."""
-
-    estimate: float
-    lower: float
-    upper: float
 
 
 class BootstrapReport(TypedDict):
@@ -120,33 +88,17 @@ class PlayModelError(ValueError):
 
 
 def _distance(value: int) -> str:
-    if value == 1:
-        return "1"
-    if value <= DISTANCE_SHORT:
-        return "2-3"
-    if value <= DISTANCE_MEDIUM:
-        return "4-6"
-    if value <= DISTANCE_LONG:
-        return "7-10"
-    return "11+"
+    return DEFAULT_CONFIG.distance_bin(value)
 
 
 def _field(value: int) -> str:
-    if value <= FIELD_RED_ZONE:
-        return "1-10"
-    if value <= FIELD_20:
-        return "11-20"
-    if value <= FIELD_MIDFIELD:
-        return "21-50"
-    if value <= FIELD_OWN_TERRITORY:
-        return "51-80"
-    return "81-99"
+    return DEFAULT_CONFIG.field_bin(value)
 
 
 def _context(row: PlayRow) -> CallKey:
     down, distance, field, seconds, score = int(row[3]), int(row[4]), int(row[5]), float(row[7]), int(row[8])
     state = "trail" if score < 0 else "ahead" if score > 0 else "tied"
-    half = "late" if seconds <= LATE_HALF_SECONDS else "early"
+    half = "late" if seconds <= DEFAULT_CONFIG.late_half_seconds else "early"
     return down, _distance(distance), _field(field), half, state
 
 
@@ -323,11 +275,11 @@ def _game_bootstrap(game_losses: list[GameLoss]) -> BootstrapReport:
     call_samples: list[float] = []
     outcome_samples: list[float] = []
     draw_index = 0
-    for _ in range(BOOTSTRAP_REPLICATES):
+    for _ in range(DEFAULT_CONFIG.bootstrap_replicates):
         sampled = []
         for games in by_season.values():
             for _ in games:
-                sampled.append(games[_bootstrap_draw_index(BOOTSTRAP_SEED, draw_index, len(games))])
+                sampled.append(games[_bootstrap_draw_index(DEFAULT_CONFIG.bootstrap_seed, draw_index, len(games))])
                 draw_index += 1
         sampled_plays = sum(game[2] for game in sampled)
         call_samples.append(sum(game[4] - game[3] for game in sampled) / sampled_plays)
@@ -337,8 +289,8 @@ def _game_bootstrap(game_losses: list[GameLoss]) -> BootstrapReport:
         return {"estimate": estimate, "lower": _percentile(samples, 0.025), "upper": _percentile(samples, 0.975)}
 
     return {
-        "replicates": BOOTSTRAP_REPLICATES,
-        "seed": BOOTSTRAP_SEED,
+        "replicates": DEFAULT_CONFIG.bootstrap_replicates,
+        "seed": DEFAULT_CONFIG.bootstrap_seed,
         "delta_definition": "context minus baseline",
         "call_delta": summary(call_delta, call_samples),
         "outcome_delta": summary(outcome_delta, outcome_samples),
@@ -350,15 +302,15 @@ def _select_k(scores: dict[int, float]) -> int:
 
 
 def _validate_shrinkage(rows: list[PlayRow], first_year: int) -> tuple[ValidationReport, int, int]:
-    validation_rows = {year: [row for row in rows if int(row[0]) == year] for year in VALIDATION_YEARS}
+    validation_rows = {year: [row for row in rows if int(row[0]) == year] for year in DEFAULT_CONFIG.validation_seasons}
     missing_validation = [str(year) for year, fold in validation_rows.items() if not fold]
     if missing_validation:
         years = ", ".join(missing_validation)
         message = f"Missing eligible validation plays for season(s): {years}"
         raise PlayModelError(message)
 
-    call_loss = dict.fromkeys(CANDIDATE_KS, 0.0)
-    outcome_loss = dict.fromkeys(CANDIDATE_KS, 0.0)
+    call_loss = dict.fromkeys(DEFAULT_CONFIG.shrinkage_candidates, 0.0)
+    outcome_loss = dict.fromkeys(DEFAULT_CONFIG.shrinkage_candidates, 0.0)
     validation_seasons: list[ValidationSeasonReport] = []
     for validation_year, fold in validation_rows.items():
         train = [row for row in rows if first_year <= int(row[0]) < validation_year]
@@ -366,18 +318,20 @@ def _validate_shrinkage(rows: list[PlayRow], first_year: int) -> tuple[Validatio
         validation_seasons.append(
             {"season": validation_year, "training_through": validation_year - 1, "plays": len(fold)}
         )
-        for k in CANDIDATE_KS:
+        for k in DEFAULT_CONFIG.shrinkage_candidates:
             for row in fold:
                 call_loss[k] += _call_scores(row, counts[0], counts[1], k)[1]
                 outcome_loss[k] += _event_scores(row, counts[2], counts[3], k)[1]
     validation_plays = sum(item["plays"] for item in validation_seasons)
-    call_candidates: list[CandidateScore] = [{"k": k, "brier": call_loss[k] / validation_plays} for k in CANDIDATE_KS]
+    call_candidates: list[CandidateScore] = [
+        {"k": k, "brier": call_loss[k] / validation_plays} for k in DEFAULT_CONFIG.shrinkage_candidates
+    ]
     outcome_candidates: list[CandidateScore] = [
-        {"k": k, "brier": outcome_loss[k] / validation_plays} for k in CANDIDATE_KS
+        {"k": k, "brier": outcome_loss[k] / validation_plays} for k in DEFAULT_CONFIG.shrinkage_candidates
     ]
     validation: ValidationReport = {
         "seasons": validation_seasons,
-        "candidate_ks": list(CANDIDATE_KS),
+        "candidate_ks": list(DEFAULT_CONFIG.shrinkage_candidates),
         "call_candidates": call_candidates,
         "outcome_candidates": outcome_candidates,
     }
@@ -390,7 +344,7 @@ def evaluate(
     source_dir: Path,
     output: Path,
     *,
-    first_year: int = 1999,
+    first_year: int = DEFAULT_CONFIG.first_season,
     last_year: int | None = None,
 ) -> EvaluationReport:
     """Evaluate down-only baselines against contextual estimates by season.
@@ -423,8 +377,8 @@ def evaluate(
             "outcome_brier_context": None,
         },
         "paired_game_bootstrap": {
-            "replicates": BOOTSTRAP_REPLICATES,
-            "seed": BOOTSTRAP_SEED,
+            "replicates": DEFAULT_CONFIG.bootstrap_replicates,
+            "seed": DEFAULT_CONFIG.bootstrap_seed,
             "delta_definition": "context minus baseline",
             "call_delta": None,
             "outcome_delta": None,
@@ -437,7 +391,7 @@ def evaluate(
         ],
     }
     all_game_losses: list[GameLoss] = []
-    for test_year in range(max(first_year + 1, FIRST_EVALUATION_YEAR), final_year + 1):
+    for test_year in range(max(first_year + 1, DEFAULT_CONFIG.first_evaluation_season), final_year + 1):
         train = [row for row in rows if first_year <= int(row[0]) < test_year]
         test = [row for row in rows if int(row[0]) == test_year]
         if test:
@@ -445,7 +399,7 @@ def evaluate(
             game_losses = _game_losses(test, counts, call_k=selected_call_k, outcome_k=selected_outcome_k)
             report["evaluation_years"].append(_season_report(test_year, game_losses))
             all_game_losses.extend(game_losses)
-    if any(season["season"] == PROVISIONAL_EVALUATION_YEAR for season in report["evaluation_years"]):
+    if any(season["season"] == DEFAULT_CONFIG.provisional_season for season in report["evaluation_years"]):
         report["limitations"].append("The 2026 evaluation describes the current archive snapshot and is provisional.")
     total_plays = sum(season["plays"] for season in report["evaluation_years"])
     report["evaluation_pooled"]["plays"] = total_plays

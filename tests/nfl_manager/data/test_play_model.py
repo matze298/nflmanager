@@ -9,6 +9,7 @@ import duckdb
 import pytest
 
 from nfl_manager.data import play_model
+from nfl_manager.data.play_config import DEFAULT_CONFIG
 from nfl_manager.data.play_model import PlayModelError, evaluate
 
 if TYPE_CHECKING:
@@ -27,8 +28,6 @@ THREE_PLAYS = 3
 EXPECTED_CALL_BRIER = 0.2
 EXPECTED_OUTCOME_BRIER = 0.1
 BOOTSTRAP_YEAR = 2018
-EXPECTED_REPLICATES = 10_000
-EXPECTED_BOOTSTRAP_SEED = 20261228
 
 
 class BootstrapCase(TypedDict):
@@ -302,10 +301,10 @@ def test_game_bootstrap_is_deterministic_and_paired(tmp_path: Path, monkeypatch:
     expected_intervals = _expected_bootstrap_intervals(case, first_schedule)
     assert first == second
     assert selected_game_ids == first_schedule
-    assert bootstrap["replicates"] == EXPECTED_REPLICATES
-    assert bootstrap["seed"] == EXPECTED_BOOTSTRAP_SEED
+    assert bootstrap["replicates"] == DEFAULT_CONFIG.bootstrap_replicates
+    assert bootstrap["seed"] == DEFAULT_CONFIG.bootstrap_seed
     assert bootstrap["delta_definition"] == "context minus baseline"
-    assert len(first_schedule) == EXPECTED_REPLICATES * 5
+    assert len(first_schedule) == DEFAULT_CONFIG.bootstrap_replicates * 5
     call_interval = bootstrap["call_delta"]
     outcome_interval = bootstrap["outcome_delta"]
     assert call_interval is not None
@@ -371,8 +370,8 @@ def test_evaluate_reports_paired_game_bootstrap_intervals(tmp_path: Path, monkey
             "outcome_brier_context": 0.325,
         }
     )
-    assert report["paired_game_bootstrap"]["replicates"] == play_model.BOOTSTRAP_REPLICATES
-    assert report["paired_game_bootstrap"]["seed"] == play_model.BOOTSTRAP_SEED
+    assert report["paired_game_bootstrap"]["replicates"] == DEFAULT_CONFIG.bootstrap_replicates
+    assert report["paired_game_bootstrap"]["seed"] == DEFAULT_CONFIG.bootstrap_seed
     call_delta = report["paired_game_bootstrap"]["call_delta"]
     outcome_delta = report["paired_game_bootstrap"]["outcome_delta"]
     assert call_delta is not None

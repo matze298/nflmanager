@@ -1,0 +1,317 @@
+"""Tests for the auditable single-snap sampler."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+import duckdb
+import pytest
+
+from nfl_manager.data import snap
+from nfl_manager.data.snap import (
+    SnapState,
+    WholePlayOutcomeModel,
+    apply_transition,
+    audit_snap_coverage,
+    evaluate_snap_outcomes,
+    load_play_records,
+    sample_snap,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from nfl_manager.data.snap import PlayRecord
+
+EXPECTED_OPPONENT_YARDLINE = 54
+EXPECTED_GAIN = 6
+EXPECTED_SEED = 17
+TOUCHDOWN_POINTS = 6
+EVALUATION_SEASON = 2018
+THREE_SUPPORTED_PLAYS = 3
+BOOTSTRAP_REPLICATES = 10_000
+BOOTSTRAP_SEED = 20261228
+
+
+def _play_rows(path: Path, year: int = 2015) -> None:
+    connection = duckdb.connect()
+    connection.execute(
+        """CREATE TABLE plays (
+           season INTEGER, season_type VARCHAR, game_id VARCHAR, play_id INTEGER,
+           down INTEGER, ydstogo INTEGER, yardline_100 INTEGER, qtr INTEGER,
+           half_seconds_remaining DOUBLE, score_differential INTEGER, posteam VARCHAR,
+           qb_dropback INTEGER, rush_attempt INTEGER, yards_gained INTEGER,
+           complete_pass INTEGER, sack INTEGER, qb_scramble INTEGER,
+           interception INTEGER, fumble_lost INTEGER, touchdown INTEGER,
+           return_yards INTEGER, return_touchdown INTEGER, safety INTEGER,
+           game_seconds_remaining DOUBLE, play_type VARCHAR, penalty INTEGER,
+           play_deleted INTEGER, qb_spike INTEGER, qb_kneel INTEGER
+        )"""
+    )
+    statement = (
+        "INSERT INTO plays VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    rows = [
+        (year, "REG", "g1", 1, 3, 3, 50, 2, 500, 0, "A", 0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 500, "run", 0, 0, 0, 0),
+        (year, "REG", "g1", 2, 3, 3, 50, 2, 500, 0, "A", 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 500, "run", 0, 0, 0, 0),
+        (year, "REG", "g1", 3, 3, 3, 50, 2, 500, 0, "A", 1, 0, 6, 1, 0, 0, 0, 0, 0, 0, 0, 0, 500, "pass", 0, 0, 0, 0),
+        (
+            year,
+            "REG",
+            "g1",
+            4,
+            3,
+            3,
+            50,
+            2,
+            500,
+            0,
+            "A",
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            500,
+            "pass",
+            0,
+            0,
+            0,
+            0,
+        ),
+        (
+            year,
+            "REG",
+            "g1",
+            5,
+            3,
+            3,
+            50,
+            2,
+            500,
+            0,
+            "A",
+            0,
+            1,
+            50,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            500,
+            "run",
+            0,
+            0,
+            0,
+            0,
+        ),
+    ]
+    connection.executemany(statement, rows)
+    connection.execute("COPY plays TO ? (FORMAT PARQUET)", [str(path)])
+    connection.close()
+
+
+def test_transition_resets_down_on_conversion_and_changes_possession_on_fourth_down() -> None:
+    """A snap transition applies line-to-gain and turnover rules."""
+    # GIVEN a third-down state and a fourth-down state
+    third_down = SnapState(
+        down=3, yards_to_go=3, yardline_100=50, quarter=2, seconds_remaining=500, score_differential=0
+    )
+    fourth_down = SnapState(
+        down=4, yards_to_go=5, yardline_100=50, quarter=2, seconds_remaining=500, score_differential=0
+    )
+
+    # WHEN each state receives the same four-yard gain
+    converted = apply_transition(third_down, yards_gained=4, turnover=False, touchdown=False)
+    failed = apply_transition(fourth_down, yards_gained=4, turnover=False, touchdown=False)
+
+    # THEN the first resets and the second flips possession
+    converted_state = converted["next_state"]
+    failed_state = failed["next_state"]
+    assert converted_state is not None
+    assert failed_state is not None
+    assert converted_state["down"] == 1
+    assert converted["possession_changed"] is False
+    assert failed["terminal"] is False
+    assert failed["possession_changed"] is True
+    assert failed_state["yardline_100"] == EXPECTED_OPPONENT_YARDLINE
+
+
+def test_sample_preserves_whole_play_and_replays_with_explicit_seed(tmp_path: Path) -> None:
+    """Sampling returns a complete observed outcome and is seed-reproducible."""
+    # GIVEN training rows with correlated completion and gain outcomes
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+    records: Sequence[PlayRecord] = load_play_records(tmp_path, first_year=2015, last_year=2015)
+    state = SnapState(down=3, yards_to_go=3, yardline_100=50, quarter=2, seconds_remaining=500, score_differential=0)
+
+    # WHEN one fitted model samples multiple calls and the wrapper repeats a sample
+    model = WholePlayOutcomeModel.fit(records)
+    first = model.sample(state, call="dropback", seed=17, k=50)
+    second = model.sample(state, call="dropback", seed=17, k=50)
+    rush = model.sample(state, call="rush", seed=18, k=50)
+    wrapped = sample_snap(records, state, call="dropback", seed=17, k=50)
+
+    # THEN the fitted model replays, supports another call, and matches the wrapper
+    assert first == second
+    assert wrapped == first
+    assert rush["outcome"]["yards_gained"] in {4, -2}
+    assert first["outcome"]["yards_gained"] == EXPECTED_GAIN
+    assert first["outcome"]["complete_pass"] is True
+    assert first["metadata"]["seed"] == EXPECTED_SEED
+
+
+def test_coverage_audit_reports_quarantined_play_types(tmp_path: Path) -> None:
+    """The audit separates admitted plays from unsupported outcomes."""
+    # GIVEN a season file with supported plays
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+
+    # WHEN the snap-specific coverage audit runs
+    report = audit_snap_coverage(tmp_path, first_year=2015, last_year=2015)
+
+    # THEN it reports eligible and admitted counts without claiming labels are certified
+    assert report == [
+        {
+            "season": 2015,
+            "eligible": 5,
+            "missing_gain": 0,
+            "unsupported_return": 0,
+            "multiple_turnover": 0,
+            "turnover_touchdown": 1,
+            "ambiguous_call": 1,
+            "safety": 0,
+            "supported": 3,
+        }
+    ]
+
+
+def test_evaluator_tunes_before_held_out_years_and_marks_2026_provisional(tmp_path: Path) -> None:
+    """Outcome shrinkage is selected on rolling validation, then frozen."""
+    # GIVEN local records for both validation folds and the first held-out season
+    source_dir = tmp_path / "pbp"
+    source_dir.mkdir()
+    for year in range(1999, 2019):
+        _play_rows(source_dir / f"play_by_play_{year}.parquet", year)
+
+    # WHEN the full-play shrinkage evaluation runs through 2018
+    report = evaluate_snap_outcomes(
+        source_dir,
+        tmp_path / "evaluation.json",
+        first_year=1999,
+        last_year=2018,
+    )
+
+    # THEN only 2016-2017 choose k and 2018 is reported as held out
+    assert report["validation"]["seasons"] == [
+        {"season": 2016, "training_through": 2015, "plays": 3},
+        {"season": 2017, "training_through": 2016, "plays": 3},
+    ]
+    assert report["selected_outcome_k"] in {10, 50, 200}
+    assert set(report["input_sha256"]) == {str(year) for year in range(1999, 2019)}
+    assert len(report["evaluation"]) == 1
+    score = report["evaluation"][0]
+    assert score["season"] == EVALUATION_SEASON
+    assert score["plays"] == THREE_SUPPORTED_PLAYS
+    assert score["cumulative_gain_brier"] > 0
+    assert score["full_context_coverage"] == pytest.approx(1.0)
+    assert score["provisional"] is False
+    bootstrap = report["paired_game_bootstrap"]
+    assert bootstrap["method"] == "paired season-stratified game bootstrap with replacement"
+    assert bootstrap["games_by_season"] == [{"season": 2018, "games": 1}]
+    interval = bootstrap["interval"]
+    assert interval is not None
+    assert interval["estimate"] == pytest.approx(score["context_minus_call_only"])
+
+
+def test_transition_marks_touchdown_terminal() -> None:
+    """A sampled touchdown ends the snap transition without inventing a try."""
+    # GIVEN an offensive snap close to the goal
+    state = SnapState(down=1, yards_to_go=2, yardline_100=2, quarter=4, seconds_remaining=10, score_differential=0)
+
+    # WHEN the whole-play sample is a touchdown
+    result = apply_transition(state, yards_gained=2, turnover=False, touchdown=True)
+
+    # THEN it is terminal and awards only the touchdown
+    assert result["terminal"] is True
+    assert result["points"] == TOUCHDOWN_POINTS
+    assert result["next_state"] is None
+
+
+def test_paired_game_bootstrap_keeps_unequal_games_paired_within_season() -> None:
+    """Bootstrap resamples the same unequal games for both scores by season."""
+    # GIVEN two seasons with unequal game counts and play counts
+    game_losses = [
+        (2018, "a", 1, 4.0, 3.1),
+        (2018, "b", 3, 12.0, 10.8),
+        (2019, "c", 2, 8.0, 7.4),
+        (2019, "d", 4, 20.0, 17.6),
+        (2019, "e", 1, 1.0, 0.8),
+    ]
+
+    # WHEN the fixed-seed paired game bootstrap runs twice
+    first = snap.paired_game_bootstrap(game_losses)
+    second = snap.paired_game_bootstrap(game_losses)
+    seasons = {
+        season: [loss for loss in game_losses if loss[0] == season]
+        for season in sorted({loss[0] for loss in game_losses})
+    }
+    expected_samples: list[float] = []
+    draw_index = 0
+    for _replicate in range(BOOTSTRAP_REPLICATES):
+        baseline = context = 0.0
+        plays = 0
+        for games in seasons.values():
+            for _game in games:
+                digest = hashlib.sha256(f"{BOOTSTRAP_SEED}:{draw_index}".encode()).digest()
+                selected = games[int.from_bytes(digest[:8], "big") % len(games)]
+                baseline += selected[3]
+                context += selected[4]
+                plays += selected[2]
+                draw_index += 1
+        expected_samples.append((context - baseline) / plays)
+
+    def percentile(value: float) -> float:
+        ordered = sorted(expected_samples)
+        position = (len(ordered) - 1) * value
+        lower = int(position)
+        upper = min(lower + 1, len(ordered) - 1)
+        weight = position - lower
+        return ordered[lower] * (1 - weight) + ordered[upper] * weight
+
+    expected_interval = {
+        "estimate": pytest.approx(
+            sum(game[4] - game[3] for game in game_losses) / sum(game[2] for game in game_losses)
+        ),
+        "lower": pytest.approx(percentile(0.025)),
+        "upper": pytest.approx(percentile(0.975)),
+    }
+
+    # THEN unequal season game counts are retained and paired deltas are exact
+    assert first == second
+    assert first["games_by_season"] == [
+        {"season": 2018, "games": 2},
+        {"season": 2019, "games": 3},
+    ]
+    assert first["replicates"] == BOOTSTRAP_REPLICATES
+    assert first["seed"] == BOOTSTRAP_SEED
+    interval = first["interval"]
+    assert interval is not None
+    assert interval["estimate"] == expected_interval["estimate"]
+    assert interval["lower"] == expected_interval["lower"]
+    assert interval["upper"] == expected_interval["upper"]
