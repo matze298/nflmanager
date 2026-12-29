@@ -273,8 +273,8 @@ type GameLoss = tuple[int, str, int, float, float]
 
 
 @dataclass
-class _Model:
-    """Observed whole-play records indexed at each context level."""
+class _WholePlayOutcomeModel:
+    """Fitted context-indexed distribution used to score and sample whole plays."""
 
     by_call: dict[str, list[PlayRecord]]
     by_down: dict[tuple[str, int], list[PlayRecord]]
@@ -284,7 +284,7 @@ class _Model:
     sorted_gains: dict[tuple[str, object], list[int]]
 
     @classmethod
-    def fit(cls, records: list[PlayRecord]) -> _Model:
+    def fit(cls, records: list[PlayRecord]) -> _WholePlayOutcomeModel:
         """Index whole-play outcomes by progressively finer pre-snap context.
 
         Returns:
@@ -626,7 +626,7 @@ def sample_snap(records: list[PlayRecord], state: SnapState, *, call: str, seed:
         raise SnapError(ERROR_CALL)
     if k <= 0:
         raise SnapError(ERROR_SHRINKAGE)
-    model = _Model.fit(records)
+    model = _WholePlayOutcomeModel.fit(records)
     groups = model.groups_for(state, call)
     if not groups[-1][1]:
         message = f"No historical support for the {call} call."
@@ -676,7 +676,7 @@ def sample_snap(records: list[PlayRecord], state: SnapState, *, call: str, seed:
 
 
 def _yard_brier(
-    model: _Model,
+    model: _WholePlayOutcomeModel,
     record: PlayRecord,
     k: int | None,
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]],
@@ -798,7 +798,7 @@ def _score_evaluation_season(
     Returns:
         Annual score report and paired game loss sums.
     """
-    model = _Model.fit(training)
+    model = _WholePlayOutcomeModel.fit(training)
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
     games: dict[str, list[float | int]] = {}
     for record in held_out:
@@ -875,7 +875,7 @@ def evaluate_snap_outcomes(
         if not training or not held_out:
             message = f"Validation season {season} lacks training or eligible held-out plays."
             raise SnapError(message)
-        model = _Model.fit(training)
+        model = _WholePlayOutcomeModel.fit(training)
         cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
         validation_folds.append({"season": season, "training_through": season - 1, "plays": len(held_out)})
         validation_plays += len(held_out)
