@@ -9,23 +9,30 @@ percentage points in both validation seasons.
 ## Fixed validation
 
 The reproducible analysis in
-[`diagnose_touchdown_underprediction.py`](../../scripts/diagnose_touchdown_underprediction.py)
+[`diagnose_touchdown_underprediction.py`](../../research/snap/diagnose_touchdown_underprediction.py)
 uses only 2016 and 2017 as validation. The 2016 model trains on 1999–2015;
 the 2017 model trains on 1999–2016. Both use the v1 outcome hierarchy with
 shrinkage `k=200`, fixed before this diagnosis. Records use the supported
 single-snap cohort and exclude turnover touchdowns.
 
-For each held-out state, the script evaluates three probabilities under the
-same nested donor mixture:
+For each held-out state, the script combines historical plays from progressively
+broader context pools. Each historical play in a pool is a **donor**: it is a
+play the model could reuse when estimating that held-out state. The script
+evaluates three probabilities under the same nested donor mixture:
 
-- **Donor label TD:** probability that a sampled donor has its touchdown label.
-- **Donor TD short:** probability that a donor has a touchdown label but its
-  gain is shorter than the held-out state's `yardline_100`.
+- **Donor-label TD:** probability that a sampled donor's play-by-play record
+  has its touchdown flag set.
+- **TD-labeled donor too short:** probability that a donor has that touchdown
+  flag set, but its recorded gain is shorter than the held-out state's
+  `yardline_100`. The flag describes a touchdown at the donor play's original
+  goal distance. When the model reuses that play for a state at a different
+  goal distance, its recorded gain may not reach the held-out goal line.
 - **Non-label gain reaches:** probability that a non-TD, non-turnover donor's
   gain reaches that goal distance.
 
-The v1 raw-gain touchdown probability is `donor label TD - donor TD short +
-non-label gain reaches`. The table reports rates per eligible held-out play.
+The v1 raw-gain touchdown probability is `donor-label TD - TD-labeled donor
+too short + non-label gain reaches`. The table reports rates per eligible
+held-out play.
 
 | Season | Plays | Observed TD | Raw-gain TD | Donor-label TD | Donor TD short | Short share of donor-label TD | Other gains reach |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -63,3 +70,11 @@ estimate is 3.01% versus 3.99% observed overall, and is below the observed TD
 rate in each held-out season. Those seasons are retrospective context only;
 they do not enter the diagnosis or correction choice. See
 [`snap-metrics.md`](snap-metrics.md) for the full results.
+
+## Reproduction
+
+From the repository root, run:
+
+```sh
+uv run python research/snap/diagnose_touchdown_underprediction.py
+```
