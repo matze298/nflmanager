@@ -43,18 +43,27 @@ Run the evaluation and one snap from the repository root:
 
 The input clock is seconds remaining in the half. The transition keeps that
 input clock unchanged because this slice does not model elapsed time. A fourth
-down short of the line to gain and a supported turnover change possession.
-Touchdowns end the snap and add six points; tries are outside this model.
-Return plays, safeties, multiple turnovers and turnovers marked as touchdowns
-are quarantined.
+down short of the line to gain changes possession at the derived endpoint.
+Touchdowns and safeties are derived from current field position and signed gain,
+not the donor's touchdown label. Touchdowns add six points for the offense;
+safeties add two for the defense; tries are outside this model. A turnover with
+no known recovery spot returns a stopped transition with its sampled outcome and
+donor provenance intact. A known simple turnover can supply an explicit
+new-offense yardline spot. Nonturnover simulated gains are bounded at the goal
+lines for the current field position; `outcome.yards_gained` is the bounded gain
+and `donor_outcome.yards_gained` preserves the donor's raw gain. Return plays,
+multiple turnovers and turnovers marked as touchdowns are quarantined.
 If the selected call has no historical support, the command fails explicitly.
 
 The coverage audit checks missing gain values, ambiguous call flags, returns,
-safeties and multiple turnover flags. These internal checks do not certify
-individual labels. No official-gamebook sample has yet been reconciled for
-this sampler. The model describes historical outcomes conditional on calls
-that coaches actually made; it does not estimate what would happen if a coach
-changed the call. See the [evaluation record](../research/play-snap-model.md).
+safeties and multiple turnover flags. `nflmanager data snap-replay` compares
+supported rule transitions to the immediate next PBP row and checks terminal
+touchdown/safety flags. It does not skip an intervening administrative or
+special-teams row. The 2018-2026 replay and a small official-gamebook label
+spot check are documented in the [replay record](../research/snap-replay.md).
+The model describes historical outcomes conditional on calls that coaches
+actually made; it does not estimate what would happen if a coach changed the
+call. See the [outcome evaluation](../research/play-snap-model.md).
 
 The evaluation score is a sum of Brier losses over 199 binary questions about
 whether the gain is at most each integer threshold from -99 through 99. It

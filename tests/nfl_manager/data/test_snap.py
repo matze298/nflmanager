@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -29,6 +30,10 @@ EXPECTED_OPPONENT_YARDLINE = 54
 EXPECTED_GAIN = 6
 EXPECTED_SEED = 17
 TOUCHDOWN_POINTS = 6
+SAFETY_POINTS = 2
+TURNOVER_SPOT = 40
+BOUNDARY_GAIN = 2
+RAW_DONOR_GAIN = 30
 EVALUATION_SEASON = 2018
 THREE_SUPPORTED_PLAYS = 3
 BOOTSTRAP_REPLICATES = 10_000
@@ -251,6 +256,64 @@ def test_transition_marks_touchdown_terminal() -> None:
     assert result["terminal"] is True
     assert result["points"] == TOUCHDOWN_POINTS
     assert result["next_state"] is None
+
+
+def test_transition_derives_touchdown_and_safety_from_current_field_and_gain() -> None:
+    """The current state determines scoring, regardless of a donor label."""
+    # GIVEN plays near either goal line
+    near_opponent_goal = SnapState(1, 3, 2, 4, 10, 0)
+    near_own_goal = SnapState(2, 5, 99, 2, 500, 0)
+
+    # WHEN gains cross the opponent goal or losses reach the offense's own goal
+    touchdown = apply_transition(near_opponent_goal, yards_gained=3, turnover=False, touchdown=False)
+    safety = apply_transition(near_own_goal, yards_gained=-1, turnover=False, touchdown=True)
+
+    # THEN rule scoring overrides donor labels and names the scoring side
+    assert touchdown["terminal"] is True
+    assert touchdown["points"] == TOUCHDOWN_POINTS
+    assert touchdown["scoring_side"] == "offense"
+    assert safety["terminal"] is True
+    assert safety["points"] == SAFETY_POINTS
+    assert safety["scoring_side"] == "defense"
+
+
+def test_transition_requires_turnover_spot_and_accepts_explicit_spot() -> None:
+    """Turnovers without a known recovery spot stop instead of guessing."""
+    # GIVEN a state with an ordinary signed gain
+    state = SnapState(1, 10, 50, 2, 500, 0)
+
+    # WHEN a turnover omits or supplies its new-possession spot
+    stopped = apply_transition(state, yards_gained=4, turnover=True)
+    result = apply_transition(state, yards_gained=4, turnover=True, turnover_spot=TURNOVER_SPOT)
+
+    # THEN the explicit spot is honored for the new offense
+    next_state = result["next_state"]
+    assert next_state is not None
+    assert result["possession_changed"] is True
+    assert next_state["yardline_100"] == TURNOVER_SPOT
+    assert stopped["stopped"] is True
+    assert stopped["next_state"] is None
+    assert stopped["possession_changed"] is True
+    assert "explicit new-possession" in (stopped["reason"] or "")
+
+
+def test_sample_bounds_nonturnover_gain_and_preserves_raw_donor_gain(tmp_path: Path) -> None:
+    """The effective gain respects field boundaries while donor data stays intact."""
+    # GIVEN a donor gain that runs beyond the opponent goal
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+    records = load_play_records(tmp_path, first_year=2015, last_year=2015)
+    run_record = next(record for record in records if record.call == "rush")
+    model = WholePlayOutcomeModel.fit([replace(run_record, yards_gained=30)])
+    state = SnapState(1, 10, 2, 2, 500, 0)
+
+    # WHEN the model samples at the two-yard line
+    result = model.sample(state, call="rush", seed=17, k=50)
+
+    # THEN effective yards stop at the goal while raw donor yards remain unchanged
+    assert result["outcome"]["yards_gained"] == BOUNDARY_GAIN
+    assert result["donor_outcome"]["yards_gained"] == RAW_DONOR_GAIN
+    assert result["outcome"]["touchdown"] is True
 
 
 def test_paired_game_bootstrap_keeps_unequal_games_paired_within_season() -> None:

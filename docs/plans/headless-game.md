@@ -22,12 +22,13 @@ week against weekly player sums, then independently check a sample against
 official gamebooks. Explain differences by play ID before admitting a season.
 Keep official stats separate from the filtered modeling sample.
 
-The snap sampler now quarantines missing gains, non-scramble call-flag
-conflicts, returns, safeties, multiple-turnover plays and turnover touchdowns,
-and reports their counts. The 1999-2026 internal audit found no missing gains,
-two call conflicts, 8,968 returns, 307 safeties, 71 multiple-turnover plays and
-1,853 turnover touchdowns. This does not replace the independent
-official-gamebook sample, which remains outstanding.
+The sampler's coverage audit and the 2018-2026 historical transition replay
+are implemented. The replay compares 206,649 ordinary transitions to their
+immediate clean next PBP row and checks terminal TD/safety flags; 1,211
+ordinary transitions and 29 terminal checks disagreed. It does not infer
+turnover return spots. A limited official-gamebook label spot check is also
+recorded, with its sample limitations, in the
+[snap replay report](../research/snap-replay.md).
 
 Start with regulation downs 1–4 with a known offense, clock, score, field
 position and positive yards to go. Exclude tries, kicks, administrative

@@ -1,0 +1,209 @@
+"""Football interpretation metrics for held-out snap predictions."""
+
+from __future__ import annotations
+
+from bisect import bisect_left
+from dataclasses import dataclass
+from typing import Protocol
+
+from nfl_manager.data.play_interfaces import FootballMetrics, PlayRecord, SnapState
+
+EXPLOSIVE_YARDS = 20
+THIRD_DOWN = 3
+THIRD_AND_SIX = 6
+
+
+class _GroupedModel(Protocol):
+    """Minimum model surface needed to reuse the fitted context hierarchy."""
+
+    def _groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
+        """Return the fitted outcome pools from specific to broad context."""
+
+
+@dataclass(frozen=True)
+class _Summary:
+    """Outcome moments used by the exact nested empirical mixture."""
+
+    count: int
+    yards: float
+    sacks: float
+    turnovers: float
+    explosive: float
+    non_turnover_gains: tuple[int, ...]
+
+
+def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumulators avoid rescanning held-out plays.
+    model: _GroupedModel,
+    records: list[PlayRecord],
+    shrinkage_k: int,
+) -> FootballMetrics:
+    """Summarize predicted and observed football outcomes on held-out snaps.
+
+    Predictions use the same nested empirical mixture and shrinkage as the
+    cumulative gain evaluator. Conversion and explosive predictions are
+    derived from gain support at each snap's line-to-gain and 20-yard cutoffs.
+    Predicted touchdowns use gain reaching the goal line; observed touchdowns
+    use the play-by-play touchdown label.
+
+    Returns:
+        Rates and yards summaries on the supplied held-out cohort.
+    """
+    pool_cache: dict[int, _Summary] = {}
+    prediction_cache: dict[tuple[object, ...], _Prediction] = {}
+    predicted_yards = observed_yards = predicted_conversion = observed_conversion = 0.0
+    predicted_mae = 0.0
+    predicted_sack = observed_sack = predicted_turnover = observed_turnover = 0.0
+    predicted_explosive = observed_explosive = predicted_td = observed_td = 0.0
+    third_six_n = third_six_converted = third_six_predicted = 0
+    for record in records:
+        state = SnapState(
+            record.down,
+            record.yards_to_go,
+            record.yardline_100,
+            record.quarter,
+            record.half_seconds_remaining,
+            record.score_differential,
+        )
+        key = (
+            record.call,
+            state.down,
+            state.yards_to_go,
+            state.yardline_100,
+            state.quarter,
+            state.seconds_remaining,
+            state.score_differential,
+        )
+        summaries = prediction_cache.get(key)
+        if summaries is None:
+            summaries = _mixture_summary(model, state, record.call, shrinkage_k, pool_cache)
+            prediction_cache[key] = summaries
+        predicted_yards += summaries.yards
+        predicted_mae += abs(summaries.yards - record.yards_gained)
+        observed_yards += record.yards_gained
+        predicted_conversion += summaries.conversion
+        observed_conversion += record.yards_gained >= record.yards_to_go and not (
+            record.interception or record.fumble_lost
+        )
+        predicted_sack += summaries.sacks
+        observed_sack += record.sack
+        predicted_turnover += summaries.turnovers
+        observed_turnover += record.interception or record.fumble_lost
+        predicted_explosive += summaries.explosive
+        observed_explosive += record.yards_gained >= EXPLOSIVE_YARDS
+        predicted_td += summaries.touchdowns
+        observed_td += record.touchdown and not (record.interception or record.fumble_lost)
+        if record.down == THIRD_DOWN and record.yards_to_go == THIRD_AND_SIX:
+            third_six_n += 1
+            third_six_converted += record.yards_gained >= record.yards_to_go and not (
+                record.interception or record.fumble_lost
+            )
+            third_six_predicted += summaries.conversion
+    count = len(records)
+    third_six_predicted_rate: float | None = third_six_predicted / third_six_n if third_six_n else None
+    third_six_observed_rate: float | None = third_six_converted / third_six_n if third_six_n else None
+    return {
+        "predicted_mean_yards": predicted_yards / count,
+        "observed_mean_yards": observed_yards / count,
+        "predicted_mean_yards_mae": predicted_mae / count,
+        "predicted_conversion_rate": predicted_conversion / count,
+        "observed_conversion_rate": observed_conversion / count,
+        "predicted_sack_rate": predicted_sack / count,
+        "observed_sack_rate": observed_sack / count,
+        "predicted_turnover_rate": predicted_turnover / count,
+        "observed_turnover_rate": observed_turnover / count,
+        "predicted_explosive_rate": predicted_explosive / count,
+        "observed_explosive_rate": observed_explosive / count,
+        "predicted_touchdown_rate": predicted_td / count,
+        "observed_touchdown_rate": observed_td / count,
+        "third_and_six_plays": float(third_six_n),
+        "third_and_six_predicted_conversion_rate": third_six_predicted_rate,
+        "third_and_six_observed_conversion_rate": third_six_observed_rate,
+    }
+
+
+def _mixture_summary(
+    model: _GroupedModel,
+    state: SnapState,
+    call: str,
+    k: int,
+    pool_cache: dict[int, _Summary],
+) -> _Prediction:
+    """Return empirical mixture summaries for mean and three gain cutoffs."""
+    groups = model._groups_for(state, call)  # ruff: ignore[private-member-access] -- reuse sampler's exact hierarchy.
+    call_records = groups[-1][1]
+    parent = _Prediction.from_pool(_cached_summary(call_records, pool_cache), state)
+    for _, records in reversed(groups[:-1]):
+        if records:
+            child = _cached_summary(records, pool_cache)
+            parent = _blend(child, parent, k, state)
+    return parent
+
+
+def _cached_summary(records: list[PlayRecord], cache: dict[int, _Summary]) -> _Summary:
+    """Aggregate a stable hierarchy pool once for all held-out states.
+
+    Returns:
+        Cached moments and sorted non-turnover gains for the pool.
+    """
+    key = id(records)
+    if key not in cache:
+        count = len(records)
+        good_gains = tuple(sorted(r.yards_gained for r in records if not (r.interception or r.fumble_lost)))
+        cache[key] = _Summary(
+            count=count,
+            yards=sum(r.yards_gained for r in records) / count,
+            sacks=sum(r.sack for r in records) / count,
+            turnovers=sum(r.interception or r.fumble_lost for r in records) / count,
+            explosive=sum(r.yards_gained >= EXPLOSIVE_YARDS for r in records) / count,
+            non_turnover_gains=good_gains,
+        )
+    return cache[key]
+
+
+def _at_threshold(summary: _Summary, threshold: int) -> float:
+    """Return the mixture mass of non-turnover gains reaching a threshold."""
+    return (len(summary.non_turnover_gains) - bisect_left(summary.non_turnover_gains, threshold)) / summary.count
+
+
+@dataclass(frozen=True)
+class _Prediction:
+    """One state's exact mixture moments and threshold probabilities."""
+
+    count: int
+    yards: float
+    conversion: float
+    sacks: float
+    turnovers: float
+    explosive: float
+    touchdowns: float
+
+    @classmethod
+    def from_pool(cls, pool: _Summary, state: SnapState) -> _Prediction:
+        return cls(
+            count=pool.count,
+            yards=pool.yards,
+            conversion=_at_threshold(pool, state.yards_to_go),
+            sacks=pool.sacks,
+            turnovers=pool.turnovers,
+            explosive=pool.explosive,
+            touchdowns=_at_threshold(pool, state.yardline_100),
+        )
+
+
+def _blend(child: _Summary, parent: _Prediction, k: int, state: SnapState) -> _Prediction:
+    """Blend scalar moments with the sampler's n/(n+k) shrinkage weight.
+
+    Returns:
+        The combined state-conditioned outcome prediction.
+    """
+    weight = child.count / (child.count + k)
+    child_prediction = _Prediction.from_pool(child, state)
+    return _Prediction(
+        count=child.count,
+        yards=weight * child_prediction.yards + (1 - weight) * parent.yards,
+        conversion=weight * child_prediction.conversion + (1 - weight) * parent.conversion,
+        sacks=weight * child_prediction.sacks + (1 - weight) * parent.sacks,
+        turnovers=weight * child_prediction.turnovers + (1 - weight) * parent.turnovers,
+        explosive=weight * child_prediction.explosive + (1 - weight) * parent.explosive,
+        touchdowns=weight * child_prediction.touchdowns + (1 - weight) * parent.touchdowns,
+    )

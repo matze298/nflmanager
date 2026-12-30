@@ -25,6 +25,7 @@ from nfl_manager.data.schedules import (
     write_fixtures,
 )
 from nfl_manager.data.snap import SnapError, SnapState, evaluate_snap_outcomes, load_play_records, sample_snap
+from nfl_manager.data.snap_replay import write_replay_report
 from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)
@@ -278,6 +279,21 @@ def snap_evaluate(
     except (OSError, SnapError) as error:
         _report_error(error)
     typer.echo(json.dumps({"output": str(output), "selected_outcome_k": result["selected_outcome_k"]}, indent=2))
+
+
+@app.command("snap-replay")
+def snap_replay(
+    source_dir: Annotated[Path, typer.Option(help="Directory containing local play_by_play_YEAR.parquet files.")],
+    output: Annotated[Path, typer.Option(help="Output JSON transition replay report path.")],
+    first_year: Annotated[int, typer.Option(help="First season to replay.")] = DEFAULT_CONFIG.first_season,
+    last_year: Annotated[int, typer.Option(help="Last season to replay.")] = 2026,
+) -> None:
+    """Validate supported rule transitions against adjacent historical PBP rows."""
+    try:
+        result = write_replay_report(source_dir, output, first_year=first_year, last_year=last_year)
+    except (OSError, SnapError) as error:
+        _report_error(error)
+    typer.echo(json.dumps({"output": str(output), "counts": result["counts"]}, indent=2, sort_keys=True))
 
 
 @app.command("snap")
