@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 
-from nfl_manager.data.play_config import DEFAULT_CONFIG, PlayModelConfig
+from nfl_manager.data.play_config import DEFAULT_CONFIG, PlayModelConfig, SnapModelVersion
 from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] -- preserve snap module compatibility exports.
     BootstrapGameCount,
     CandidateScore,
@@ -51,8 +51,8 @@ type GameLoss = tuple[int, str, int, float, float]
 class WholePlayOutcomeModel:
     """One fitted whole-play distribution using the shared model config.
 
-    The shared default config uses exact-yardline pools inside the 20. The
-    historical field-bin version remains available for research comparisons.
+    The shared default config uses its configured exact-yardline limit. The
+    field-bin baseline and wider exact-yardline candidates share this sampler.
     """
 
     _by_call: dict[str, list[PlayRecord]]
@@ -105,7 +105,7 @@ class WholePlayOutcomeModel:
             by_distance[record.call, record.down, distance].append(record)
             by_field[record.call, record.down, distance, field].append(record)
             by_context[record.call, record.down, distance, field, half, score].append(record)
-            if config.snap_model_version.uses_exact_goal_line and record.yardline_100 <= config.field_twenty:
+            if _uses_exact_goal_line(config.snap_model_version, record.yardline_100):
                 by_goal_spot[record.call, record.yardline_100].append(record)
                 by_goal_down[record.call, record.yardline_100, record.down].append(record)
                 by_goal_distance[record.call, record.yardline_100, record.down, distance].append(record)
@@ -137,7 +137,7 @@ class WholePlayOutcomeModel:
 
     def outcome_pools_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
         """Return full-context through call-only groups in backoff order."""
-        if self._config.snap_model_version.uses_exact_goal_line and state.yardline_100 <= self._config.field_twenty:
+        if _uses_exact_goal_line(self._config.snap_model_version, state.yardline_100):
             distance = _distance_bin(state.yards_to_go, self._config)
             half, score = _game_context(state.seconds_remaining, state.score_differential, self._config)
             spot = state.yardline_100
@@ -164,7 +164,7 @@ class WholePlayOutcomeModel:
 
     def has_context(self, state: SnapState, call: str) -> bool:
         """Return whether the exact state and call have observed support."""
-        if self._config.snap_model_version.uses_exact_goal_line and state.yardline_100 <= self._config.field_twenty:
+        if _uses_exact_goal_line(self._config.snap_model_version, state.yardline_100):
             distance = _distance_bin(state.yards_to_go, self._config)
             half, score = _game_context(state.seconds_remaining, state.score_differential, self._config)
             key = call, state.yardline_100, state.down, distance, half, score
@@ -210,6 +210,12 @@ class WholePlayOutcomeModel:
 
 def _distance_bin(value: int, config: PlayModelConfig = DEFAULT_CONFIG) -> str:
     return config.distance_bin(value)
+
+
+def _uses_exact_goal_line(version: SnapModelVersion, yardline_100: int) -> bool:
+    """Return whether the model version uses exact pools at this yardline."""
+    limit = version.exact_goal_line_limit
+    return limit is not None and yardline_100 <= limit
 
 
 def _field_bin(value: int, config: PlayModelConfig = DEFAULT_CONFIG) -> str:

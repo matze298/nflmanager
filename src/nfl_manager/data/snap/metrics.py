@@ -121,6 +121,50 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
     }
 
 
+def score_touchdown_brier_by_game(
+    model: WholePlayOutcomeModel,
+    records: list[PlayRecord],
+    shrinkage_k: int,
+) -> dict[str, tuple[int, float]]:
+    """Return play counts and touchdown Brier sums grouped by game.
+
+    The grouped sums support paired game-level uncertainty estimates while
+    reusing the whole-play model's touchdown probability calculation.
+    """
+    pool_cache: dict[int, _Summary] = {}
+    prediction_cache: dict[tuple[object, ...], _Prediction] = {}
+    games: dict[str, tuple[int, float]] = {}
+    for record in records:
+        state = SnapState(
+            record.down,
+            record.yards_to_go,
+            record.yardline_100,
+            record.quarter,
+            record.half_seconds_remaining,
+            record.score_differential,
+        )
+        key = (
+            record.call,
+            state.down,
+            state.yards_to_go,
+            state.yardline_100,
+            state.quarter,
+            state.seconds_remaining,
+            state.score_differential,
+        )
+        prediction = prediction_cache.get(key)
+        if prediction is None:
+            prediction = _mixture_summary(model, state, record.call, shrinkage_k, pool_cache)
+            prediction_cache[key] = prediction
+        observed_touchdown = record.touchdown and not (record.interception or record.fumble_lost)
+        plays, brier_sum = games.get(record.game_id, (0, 0.0))
+        games[record.game_id] = (
+            plays + 1,
+            brier_sum + (prediction.touchdowns - observed_touchdown) ** 2,
+        )
+    return games
+
+
 def _mixture_summary(
     model: WholePlayOutcomeModel,
     state: SnapState,

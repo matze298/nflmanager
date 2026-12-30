@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from nfl_manager.data.play_interfaces import PlayRecord
-from nfl_manager.data.snap.metrics import score_football_metrics
+from nfl_manager.data.snap.metrics import score_football_metrics, score_touchdown_brier_by_game
 from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 TWO_THIRD_AND_SIX_PLAYS = 2.0
@@ -81,3 +81,21 @@ def test_third_and_six_rates_are_null_when_cohort_has_no_exact_third_and_six() -
     assert metrics["third_and_six_plays"] == 0
     assert metrics["third_and_six_predicted_conversion_rate"] is None
     assert metrics["third_and_six_observed_conversion_rate"] is None
+
+
+def test_touchdown_brier_grouping_preserves_game_counts_and_scores() -> None:
+    """Game grouped touchdown scores retain pairing inputs for bootstrap reports."""
+    # GIVEN supported training and held-out records from two games
+    training = [_record(1, 0), _record(2, 8, touchdown=True)]
+    held_out = [
+        replace(_record(3, 0), game_id="game-a"),
+        replace(_record(4, 8, touchdown=True), game_id="game-b"),
+    ]
+    model = WholePlayOutcomeModel.fit(training)
+
+    # WHEN touchdown Brier losses are grouped for paired resampling
+    grouped = score_touchdown_brier_by_game(model, held_out, shrinkage_k=200)
+
+    # THEN each game has one play and a finite Brier loss
+    assert set(grouped) == {"game-a", "game-b"}
+    assert all(plays == 1 and score >= 0 for plays, score in grouped.values())
