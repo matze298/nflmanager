@@ -7,8 +7,8 @@ from dataclasses import replace
 import pytest
 
 from nfl_manager.data.play_interfaces import PlayRecord
-from nfl_manager.data.snap import WholePlayOutcomeModel
-from nfl_manager.data.snap_metrics import score_football_metrics
+from nfl_manager.data.snap.metrics import score_football_metrics
+from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 TWO_THIRD_AND_SIX_PLAYS = 2.0
 

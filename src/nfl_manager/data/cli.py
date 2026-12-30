@@ -13,6 +13,7 @@ from nfl_manager.data.cap_ledger import CapLedgerError, replay_file
 from nfl_manager.data.club_cap import ClubCapError, reconcile_file
 from nfl_manager.data.play_config import DEFAULT_CONFIG
 from nfl_manager.data.play_data import PlayDataError, download_pbp, write_audit
+from nfl_manager.data.play_interfaces import SnapError, SnapState
 from nfl_manager.data.play_model import PlayModelError, evaluate
 from nfl_manager.data.qb_forecast import QbForecastError, write_forecast
 from nfl_manager.data.rosters import RosterError, download_roster, validate_manifest
@@ -24,8 +25,8 @@ from nfl_manager.data.schedules import (
     validate_seasons,
     write_fixtures,
 )
-from nfl_manager.data.snap import SnapError, SnapState, evaluate_snap_outcomes, load_play_records, sample_snap
-from nfl_manager.data.snap_replay import write_replay_report
+from nfl_manager.data.snap.model import evaluate_snap_outcomes, load_play_records, sample_snap
+from nfl_manager.data.snap.replay import write_replay_report
 from nfl_manager.data.timeline import TimelineError, replay_timeline
 
 app = typer.Typer(help="Download and inspect historical NFL data", no_args_is_help=True)

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, TypedDict
 import duckdb
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG
-from nfl_manager.data.snap import SnapError, SnapState, apply_transition
+from nfl_manager.data.snap.model import SnapError, SnapState, apply_transition
 
 if TYPE_CHECKING:
     from pathlib import Path

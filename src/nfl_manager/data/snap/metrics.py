@@ -4,20 +4,16 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_interfaces import FootballMetrics, PlayRecord, SnapState
+
+if TYPE_CHECKING:
+    from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 EXPLOSIVE_YARDS = 20
 THIRD_DOWN = 3
 THIRD_AND_SIX = 6
-
-
-class _GroupedModel(Protocol):
-    """Minimum model surface needed to reuse the fitted context hierarchy."""
-
-    def _groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
-        """Return the fitted outcome pools from specific to broad context."""
 
 
 @dataclass(frozen=True)
@@ -33,7 +29,7 @@ class _Summary:
 
 
 def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumulators avoid rescanning held-out plays.
-    model: _GroupedModel,
+    model: WholePlayOutcomeModel,
     records: list[PlayRecord],
     shrinkage_k: int,
 ) -> FootballMetrics:
@@ -126,14 +122,14 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
 
 
 def _mixture_summary(
-    model: _GroupedModel,
+    model: WholePlayOutcomeModel,
     state: SnapState,
     call: str,
     k: int,
     pool_cache: dict[int, _Summary],
 ) -> _Prediction:
     """Return empirical mixture summaries for mean and three gain cutoffs."""
-    groups = model._groups_for(state, call)  # ruff: ignore[private-member-access] -- reuse sampler's exact hierarchy.
+    groups = model.outcome_pools_for(state, call)
     call_records = groups[-1][1]
     parent = _Prediction.from_pool(_cached_summary(call_records, pool_cache), state)
     for _, records in reversed(groups[:-1]):

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 
-from nfl_manager.data.snap_replay import replay_transitions
+from nfl_manager.data.snap.replay import replay_transitions
 
 EXPECTED_COMPARED = 4
 EXPECTED_MATCHED = 2
