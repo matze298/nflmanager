@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 
-from nfl_manager.data.play_config import DEFAULT_CONFIG
+from nfl_manager.data.play_config import DEFAULT_CONFIG, PlayModelConfig
 from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] -- preserve snap module compatibility exports.
     BootstrapGameCount,
     CandidateScore,
@@ -46,25 +46,46 @@ FOURTH_DOWN = 4
 GOAL_LINE = 100
 TOUCHDOWN_POINTS = 6
 SAFETY_POINTS = 2
-MODEL_VERSION = "whole-play-hierarchical-v1"
 
 type GameLoss = tuple[int, str, int, float, float]
 
 
 @dataclass(frozen=True)
 class WholePlayOutcomeModel:
-    """Fitted context-indexed distribution used to score and sample whole plays."""
+    """One fitted whole-play distribution using the shared model config.
+
+    The shared default config uses exact-yardline pools inside the 20. The
+    historical field-bin version remains available for research comparisons.
+    """
 
     _by_call: dict[str, list[PlayRecord]]
     _by_down: dict[tuple[str, int], list[PlayRecord]]
     _by_distance: dict[tuple[str, int, str], list[PlayRecord]]
     _by_field: dict[tuple[str, int, str, str], list[PlayRecord]]
     _by_context: dict[tuple[str, int, str, str, str, str], list[PlayRecord]]
+    _by_goal_spot: dict[tuple[str, int], list[PlayRecord]]
+    _by_goal_down: dict[tuple[str, int, int], list[PlayRecord]]
+    _by_goal_distance: dict[tuple[str, int, int, str], list[PlayRecord]]
+    _by_goal_context: dict[tuple[str, int, int, str, str, str], list[PlayRecord]]
     _sorted_gains: dict[tuple[str, object], list[int]]
+    _config: PlayModelConfig
+
+    @property
+    def model_version(self) -> str:
+        """Model version selected when fitting."""
+        return self._config.snap_model_version.value
+
+    @property
+    def config(self) -> PlayModelConfig:
+        """Shared immutable configuration used to fit this model."""
+        return self._config
 
     @classmethod
-    def fit(cls, records: list[PlayRecord]) -> WholePlayOutcomeModel:
+    def fit(cls, records: list[PlayRecord], *, config: PlayModelConfig = DEFAULT_CONFIG) -> WholePlayOutcomeModel:
         """Index whole-play outcomes by progressively finer pre-snap context.
+
+        The shared default selects the current exact-goal-line model version.
+        Research comparisons can pass another typed model version explicitly.
 
         Returns:
             A fitted lookup of call and context-specific historical records.
@@ -74,29 +95,68 @@ class WholePlayOutcomeModel:
         by_distance: dict[tuple[str, int, str], list[PlayRecord]] = defaultdict(list)
         by_field: dict[tuple[str, int, str, str], list[PlayRecord]] = defaultdict(list)
         by_context: dict[tuple[str, int, str, str, str, str], list[PlayRecord]] = defaultdict(list)
+        by_goal_spot: dict[tuple[str, int], list[PlayRecord]] = defaultdict(list)
+        by_goal_down: dict[tuple[str, int, int], list[PlayRecord]] = defaultdict(list)
+        by_goal_distance: dict[tuple[str, int, int, str], list[PlayRecord]] = defaultdict(list)
+        by_goal_context: dict[tuple[str, int, int, str, str, str], list[PlayRecord]] = defaultdict(list)
         for record in records:
-            distance = _distance_bin(record.yards_to_go)
-            field = _field_bin(record.yardline_100)
-            half, score = _game_context(record.half_seconds_remaining, record.score_differential)
+            distance = _distance_bin(record.yards_to_go, config)
+            field = _field_bin(record.yardline_100, config)
+            half, score = _game_context(record.half_seconds_remaining, record.score_differential, config)
             by_call[record.call].append(record)
             by_down[record.call, record.down].append(record)
             by_distance[record.call, record.down, distance].append(record)
             by_field[record.call, record.down, distance, field].append(record)
             by_context[record.call, record.down, distance, field, half, score].append(record)
+            if config.snap_model_version.uses_exact_goal_line and record.yardline_100 <= config.field_twenty:
+                by_goal_spot[record.call, record.yardline_100].append(record)
+                by_goal_down[record.call, record.yardline_100, record.down].append(record)
+                by_goal_distance[record.call, record.yardline_100, record.down, distance].append(record)
+                by_goal_context[record.call, record.yardline_100, record.down, distance, half, score].append(record)
         all_groups: dict[tuple[str, object], list[PlayRecord]] = {}
         all_groups.update({("call", key): value for key, value in by_call.items()})
         all_groups.update({("down", key): value for key, value in by_down.items()})
         all_groups.update({("distance", key): value for key, value in by_distance.items()})
         all_groups.update({("field", key): value for key, value in by_field.items()})
         all_groups.update({("context", key): value for key, value in by_context.items()})
+        all_groups.update({("goal_spot", key): value for key, value in by_goal_spot.items()})
+        all_groups.update({("goal_down", key): value for key, value in by_goal_down.items()})
+        all_groups.update({("goal_distance", key): value for key, value in by_goal_distance.items()})
+        all_groups.update({("goal_context", key): value for key, value in by_goal_context.items()})
         sorted_gains = {key: sorted(record.yards_gained for record in value) for key, value in all_groups.items()}
-        return cls(by_call, by_down, by_distance, by_field, by_context, sorted_gains)
+        return cls(
+            by_call,
+            by_down,
+            by_distance,
+            by_field,
+            by_context,
+            by_goal_spot,
+            by_goal_down,
+            by_goal_distance,
+            by_goal_context,
+            sorted_gains,
+            config,
+        )
 
     def _groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
         """Return full-context through call-only groups in backoff order."""
-        distance = _distance_bin(state.yards_to_go)
-        field = _field_bin(state.yardline_100)
-        half, score = _game_context(state.seconds_remaining, state.score_differential)
+        if self._config.snap_model_version.uses_exact_goal_line and state.yardline_100 <= self._config.field_twenty:
+            distance = _distance_bin(state.yards_to_go, self._config)
+            half, score = _game_context(state.seconds_remaining, state.score_differential, self._config)
+            spot = state.yardline_100
+            return [
+                (
+                    "goal_context",
+                    self._by_goal_context.get((call, spot, state.down, distance, half, score), []),
+                ),
+                ("goal_distance", self._by_goal_distance.get((call, spot, state.down, distance), [])),
+                ("goal_down", self._by_goal_down.get((call, spot, state.down), [])),
+                ("goal_spot", self._by_goal_spot.get((call, spot), [])),
+                ("call", self._by_call.get(call, [])),
+            ]
+        distance = _distance_bin(state.yards_to_go, self._config)
+        field = _field_bin(state.yardline_100, self._config)
+        half, score = _game_context(state.seconds_remaining, state.score_differential, self._config)
         return [
             ("context", self._by_context.get((call, state.down, distance, field, half, score), [])),
             ("field", self._by_field.get((call, state.down, distance, field), [])),
@@ -107,7 +167,12 @@ class WholePlayOutcomeModel:
 
     def has_context(self, state: SnapState, call: str) -> bool:
         """Return whether the exact state and call have observed support."""
-        return bool(self._by_context.get(_context_key(state, call)))
+        if self._config.snap_model_version.uses_exact_goal_line and state.yardline_100 <= self._config.field_twenty:
+            distance = _distance_bin(state.yards_to_go, self._config)
+            half, score = _game_context(state.seconds_remaining, state.score_differential, self._config)
+            key = call, state.yardline_100, state.down, distance, half, score
+            return bool(self._by_goal_context.get(key))
+        return bool(self._by_context.get(_context_key(state, call, self._config)))
 
     def sample(self, state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
         """Sample a joint play outcome and its rule transition.
@@ -137,7 +202,7 @@ class WholePlayOutcomeModel:
         for group_name, group_records in reversed(groups[:-1]):
             if not group_records:
                 continue
-            gains = self._sorted_gains[group_name, _group_key(state, call, group_name)]
+            gains = self._sorted_gains[group_name, _group_key(state, call, group_name, self._config)]
             n = len(gains)
             cdf = [
                 (bisect_right(gains, threshold) + k * parent) / (n + k)
@@ -146,24 +211,37 @@ class WholePlayOutcomeModel:
         return cdf
 
 
-def _distance_bin(value: int) -> str:
-    return DEFAULT_CONFIG.distance_bin(value)
+def _distance_bin(value: int, config: PlayModelConfig = DEFAULT_CONFIG) -> str:
+    return config.distance_bin(value)
 
 
-def _field_bin(value: int) -> str:
-    return DEFAULT_CONFIG.field_bin(value)
+def _field_bin(value: int, config: PlayModelConfig = DEFAULT_CONFIG) -> str:
+    return config.field_bin(value)
 
 
-def _game_context(seconds: int, score: int) -> tuple[str, str]:
-    half = "late" if seconds <= DEFAULT_CONFIG.late_half_seconds else "early"
+def _game_context(seconds: int, score: int, config: PlayModelConfig = DEFAULT_CONFIG) -> tuple[str, str]:
+    half = "late" if seconds <= config.late_half_seconds else "early"
     score_state = "trailing" if score < 0 else "leading" if score > 0 else "tied"
     return half, score_state
 
 
-def _group_key(state: SnapState, call: str, group: str) -> object:
-    distance = _distance_bin(state.yards_to_go)
-    field = _field_bin(state.yardline_100)
-    half, score = _game_context(state.seconds_remaining, state.score_differential)
+def _group_key(  # ruff: ignore[too-many-return-statements] -- maps each hierarchy level to its fitted key.
+    state: SnapState,
+    call: str,
+    group: str,
+    config: PlayModelConfig = DEFAULT_CONFIG,
+) -> object:
+    distance = _distance_bin(state.yards_to_go, config)
+    field = _field_bin(state.yardline_100, config)
+    half, score = _game_context(state.seconds_remaining, state.score_differential, config)
+    if group == "goal_context":
+        return call, state.yardline_100, state.down, distance, half, score
+    if group == "goal_distance":
+        return call, state.yardline_100, state.down, distance
+    if group == "goal_down":
+        return call, state.yardline_100, state.down
+    if group == "goal_spot":
+        return call, state.yardline_100
     if group == "context":
         return call, state.down, distance, field, half, score
     if group == "field":
@@ -175,10 +253,14 @@ def _group_key(state: SnapState, call: str, group: str) -> object:
     return call
 
 
-def _context_key(state: SnapState, call: str) -> tuple[str, int, str, str, str, str]:
-    distance = _distance_bin(state.yards_to_go)
-    field = _field_bin(state.yardline_100)
-    half, score = _game_context(state.seconds_remaining, state.score_differential)
+def _context_key(
+    state: SnapState,
+    call: str,
+    config: PlayModelConfig = DEFAULT_CONFIG,
+) -> tuple[str, int, str, str, str, str]:
+    distance = _distance_bin(state.yards_to_go, config)
+    field = _field_bin(state.yardline_100, config)
+    half, score = _game_context(state.seconds_remaining, state.score_differential, config)
     return call, state.down, distance, field, half, score
 
 
@@ -434,7 +516,14 @@ def apply_transition(
     }
 
 
-def sample_snap(records: list[PlayRecord], state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
+def sample_snap(
+    records: list[PlayRecord],
+    state: SnapState,
+    *,
+    call: str,
+    seed: int,
+    k: int,
+) -> SnapResult:
     """Sample one linked historical outcome and apply its simple transition.
 
     Returns:
@@ -499,7 +588,7 @@ def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, 
         "donor_outcome": donor_outcome,
         "transition": transition,
         "metadata": {
-            "model_version": MODEL_VERSION,
+            "model_version": model.model_version,
             "seed": seed,
             "shrinkage_k": k,
             "selected_support_level": selected_level,
@@ -523,7 +612,7 @@ def _yard_brier(
         record.half_seconds_remaining,
         record.score_differential,
     )
-    game_context = _game_context(state.seconds_remaining, state.score_differential)
+    game_context = _game_context(state.seconds_remaining, state.score_differential, model.config)
     key = (record.call, state.down, state.yards_to_go, state.yardline_100, game_context, k)
     if key not in cache:
         cdf = model._cdf(state, record.call, k)  # ruff: ignore[private-member-access] -- evaluation implementation uses its private index.
@@ -723,12 +812,17 @@ def evaluate_snap_outcomes(
         held_out = [record for record in records if record.season == season]
         if not held_out:
             continue
-        season_report, season_losses = _score_evaluation_season(season, training, held_out, selected_k)
+        season_report, season_losses = _score_evaluation_season(
+            season,
+            training,
+            held_out,
+            selected_k,
+        )
         evaluation.append(season_report)
         game_losses.extend(season_losses)
     report: SnapEvaluationReport = {
         "method": "rolling whole-play outcome model with nested context backoff",
-        "model_version": MODEL_VERSION,
+        "model_version": DEFAULT_CONFIG.snap_model_version.value,
         "training_start": first_year,
         "input_sha256": {
             str(year): hashlib.sha256((source_dir / f"play_by_play_{year}.parquet").read_bytes()).hexdigest()

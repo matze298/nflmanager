@@ -52,6 +52,7 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
     prediction_cache: dict[tuple[object, ...], _Prediction] = {}
     predicted_yards = observed_yards = predicted_conversion = observed_conversion = 0.0
     predicted_mae = 0.0
+    touchdown_brier = 0.0
     predicted_sack = observed_sack = predicted_turnover = observed_turnover = 0.0
     predicted_explosive = observed_explosive = predicted_td = observed_td = 0.0
     third_six_n = third_six_converted = third_six_predicted = 0
@@ -91,7 +92,9 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
         predicted_explosive += summaries.explosive
         observed_explosive += record.yards_gained >= EXPLOSIVE_YARDS
         predicted_td += summaries.touchdowns
-        observed_td += record.touchdown and not (record.interception or record.fumble_lost)
+        observed_touchdown = record.touchdown and not (record.interception or record.fumble_lost)
+        observed_td += observed_touchdown
+        touchdown_brier += (summaries.touchdowns - observed_touchdown) ** 2
         if record.down == THIRD_DOWN and record.yards_to_go == THIRD_AND_SIX:
             third_six_n += 1
             third_six_converted += record.yards_gained >= record.yards_to_go and not (
@@ -115,6 +118,7 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
         "observed_explosive_rate": observed_explosive / count,
         "predicted_touchdown_rate": predicted_td / count,
         "observed_touchdown_rate": observed_td / count,
+        "touchdown_brier": touchdown_brier / count,
         "third_and_six_plays": float(third_six_n),
         "third_and_six_predicted_conversion_rate": third_six_predicted_rate,
         "third_and_six_observed_conversion_rate": third_six_observed_rate,

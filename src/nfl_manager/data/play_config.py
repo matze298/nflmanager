@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
+
+
+class SnapModelVersion(StrEnum):
+    """Supported whole-play model versions used by the shared config."""
+
+    FIELD_BINS = "whole-play-hierarchical-v1"
+    EXACT_GOAL_LINE = "whole-play-hierarchical-v2"
+
+    @property
+    def uses_exact_goal_line(self) -> bool:
+        """Whether this version uses exact goal-line pools."""
+        return self is SnapModelVersion.EXACT_GOAL_LINE
 
 
 @dataclass(frozen=True, slots=True)
 class PlayModelConfig:
-    """Protocol settings shared by snap and play call models."""
+    """Protocol and model-version settings shared by play models."""
 
     first_season: int = 1999
     validation_seasons: tuple[int, ...] = (2016, 2017)
@@ -24,6 +37,7 @@ class PlayModelConfig:
     field_twenty: int = 20
     field_midfield: int = 50
     field_own_territory: int = 80
+    snap_model_version: SnapModelVersion = SnapModelVersion.EXACT_GOAL_LINE
 
     def distance_bin(self, value: int) -> str:
         """Return the yards to go category used by both models."""
