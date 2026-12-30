@@ -9,29 +9,27 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 
-from nfl_manager.data import snap
 from nfl_manager.data.play_config import DEFAULT_CONFIG, SnapModelVersion
-from nfl_manager.data.snap import (
-    SnapState,
+from nfl_manager.data.play_interfaces import PlayRecord, SnapState
+from nfl_manager.data.snap.model import (
     WholePlayOutcomeModel,
     apply_transition,
     audit_snap_coverage,
     evaluate_snap_outcomes,
     load_play_records,
+    paired_game_bootstrap,
     sample_snap,
 )
+from nfl_manager.data.snap.rules import SAFETY_POINTS, TOUCHDOWN_POINTS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from nfl_manager.data.snap import PlayRecord
 
 EXPECTED_OPPONENT_YARDLINE = 54
 EXPECTED_GAIN = 6
 EXPECTED_SEED = 17
-TOUCHDOWN_POINTS = 6
-SAFETY_POINTS = 2
 TURNOVER_SPOT = 40
 BOUNDARY_GAIN = 2
 RAW_DONOR_GAIN = 30
@@ -203,8 +201,8 @@ def test_goal_line_context_uses_exact_spot_at_every_backoff_level(tmp_path: Path
     legacy_model = WholePlayOutcomeModel.fit(records, config=legacy_config)
 
     # WHEN each model resolves the state and the new model samples it
-    groups = model._groups_for(state, "rush")  # ruff: ignore[private-member-access] -- test each internal hierarchy level.
-    legacy_groups = legacy_model._groups_for(state, "rush")  # ruff: ignore[private-member-access] -- compare v1 backoff.
+    groups = model.outcome_pools_for(state, "rush")
+    legacy_groups = legacy_model.outcome_pools_for(state, "rush")
     result = model.sample(state, call="rush", seed=17, k=50)
 
     # THEN every near-goal level keeps exact spot, while legacy mode retains v1
@@ -366,8 +364,8 @@ def test_paired_game_bootstrap_keeps_unequal_games_paired_within_season() -> Non
     ]
 
     # WHEN the fixed-seed paired game bootstrap runs twice
-    first = snap.paired_game_bootstrap(game_losses)
-    second = snap.paired_game_bootstrap(game_losses)
+    first = paired_game_bootstrap(game_losses)
+    second = paired_game_bootstrap(game_losses)
     seasons = {
         season: [loss for loss in game_losses if loss[0] == season]
         for season in sorted({loss[0] for loss in game_losses})

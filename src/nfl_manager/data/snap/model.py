@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import operator
 import random
@@ -36,16 +37,12 @@ from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] --
     ValidationFold,
     ValidationScores,
 )
-from nfl_manager.data.snap_metrics import score_football_metrics
+from nfl_manager.data.snap.rules import FOURTH_DOWN, GOAL_LINE, SAFETY_POINTS, TOUCHDOWN_POINTS
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 GAIN_THRESHOLDS = tuple(range(-99, 100))
-FOURTH_DOWN = 4
-GOAL_LINE = 100
-TOUCHDOWN_POINTS = 6
-SAFETY_POINTS = 2
 
 type GameLoss = tuple[int, str, int, float, float]
 
@@ -138,7 +135,7 @@ class WholePlayOutcomeModel:
             config,
         )
 
-    def _groups_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
+    def outcome_pools_for(self, state: SnapState, call: str) -> list[tuple[str, list[PlayRecord]]]:
         """Return full-context through call-only groups in backoff order."""
         if self._config.snap_model_version.uses_exact_goal_line and state.yardline_100 <= self._config.field_twenty:
             distance = _distance_bin(state.yards_to_go, self._config)
@@ -191,7 +188,7 @@ class WholePlayOutcomeModel:
         Raises:
             SnapError: The selected call has no historical support.
         """
-        groups = self._groups_for(state, call)
+        groups = self.outcome_pools_for(state, call)
         call_gains = self._sorted_gains.get(("call", call), [])
         if not call_gains:
             message = f"No historical support for the {call} call."
@@ -539,7 +536,7 @@ def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, 
     if k <= 0:
         message = "Shrinkage k must be positive."
         raise SnapError(message)
-    groups = model._groups_for(state, call)  # ruff: ignore[private-member-access] -- sampler implementation uses its private index.
+    groups = model.outcome_pools_for(state, call)
     if not groups[-1][1]:
         message = f"No historical support for the {call} call."
         raise SnapError(message)
@@ -721,6 +718,7 @@ def _score_evaluation_season(
     Returns:
         Annual score report and paired game loss sums.
     """
+    score_football_metrics = importlib.import_module("nfl_manager.data.snap.metrics").score_football_metrics
     model = WholePlayOutcomeModel.fit(training)
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
     games: dict[str, list[float | int]] = {}

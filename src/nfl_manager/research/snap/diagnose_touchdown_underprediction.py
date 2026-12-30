@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from nfl_manager.data.play_interfaces import PlayRecord, SnapState
-from nfl_manager.data.snap import WholePlayOutcomeModel, load_play_records
+from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
 
 K = 200
 TRAIN_LAST = {2016: 2015, 2017: 2016}
@@ -40,7 +40,7 @@ def mixture(
     cache: dict[int, PoolSummary],
 ) -> tuple[float, ...]:
     """Return probabilities under the model's exact nested backoff mixture."""
-    groups = model._groups_for(state, call)  # ruff: ignore[private-member-access] -- measure sampler hierarchy.
+    groups = model.outcome_pools_for(state, call)
     current = components(groups[-1][1], target, cache)
     for _, pool in reversed(groups[:-1]):
         if not pool:

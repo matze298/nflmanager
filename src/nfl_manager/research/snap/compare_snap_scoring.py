@@ -9,10 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from nfl_manager.data import snap as _snap
+import nfl_manager.data.snap.model as _snap_model
 from nfl_manager.data.play_config import DEFAULT_CONFIG, SnapModelVersion
-from nfl_manager.data.snap import WholePlayOutcomeModel, load_play_records
-from nfl_manager.data.snap_metrics import score_football_metrics
+from nfl_manager.data.snap.metrics import score_football_metrics
+from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -80,7 +80,7 @@ def _metrics(model: WholePlayOutcomeModel, records: list[PlayRecord]) -> dict[st
     """
     cache: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
     cumulative_gain_brier = sum(
-        _snap._yard_brier(model, record, SHRINKAGE_K, cache)  # ruff: ignore[private-member-access] -- reuse the evaluator's exact scoring implementation.
+        _snap_model._yard_brier(model, record, SHRINKAGE_K, cache)  # ruff: ignore[private-member-access] -- reuse the evaluator's scoring implementation.
         for record in records
     ) / len(records)
     football = score_football_metrics(model, records, SHRINKAGE_K)
