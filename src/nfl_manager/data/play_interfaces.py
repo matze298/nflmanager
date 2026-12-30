@@ -215,6 +215,7 @@ class FootballMetrics(TypedDict):
     observed_explosive_rate: float
     predicted_touchdown_rate: float
     observed_touchdown_rate: float
+    touchdown_brier: float
     third_and_six_plays: float
     third_and_six_predicted_conversion_rate: float | None
     third_and_six_observed_conversion_rate: float | None

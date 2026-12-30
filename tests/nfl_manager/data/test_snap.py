@@ -10,6 +10,7 @@ import duckdb
 import pytest
 
 from nfl_manager.data import snap
+from nfl_manager.data.play_config import DEFAULT_CONFIG, SnapModelVersion
 from nfl_manager.data.snap import (
     SnapState,
     WholePlayOutcomeModel,
@@ -179,6 +180,43 @@ def test_sample_preserves_whole_play_and_replays_with_explicit_seed(tmp_path: Pa
     assert first["outcome"]["yards_gained"] == EXPECTED_GAIN
     assert first["outcome"]["complete_pass"] is True
     assert first["metadata"]["seed"] == EXPECTED_SEED
+
+
+def test_goal_line_context_uses_exact_spot_at_every_backoff_level(tmp_path: Path) -> None:
+    """Near-goal support keeps the exact field position through all context levels."""
+    # GIVEN near-goal records split across context levels and an adjacent yardline
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+    base = next(
+        record for record in load_play_records(tmp_path, first_year=2015, last_year=2015) if record.call == "rush"
+    )
+    records = [
+        replace(base, yardline_100=2, down=1, yards_to_go=3, score_differential=0, yards_gained=1),
+        replace(base, yardline_100=2, down=1, yards_to_go=3, score_differential=1, yards_gained=2),
+        replace(base, yardline_100=2, down=1, yards_to_go=7, score_differential=0, yards_gained=3),
+        replace(base, yardline_100=2, down=2, yards_to_go=3, score_differential=0, yards_gained=4),
+        replace(base, yardline_100=3, down=1, yards_to_go=3, score_differential=0, yards_gained=50),
+    ]
+    state = SnapState(1, 3, 2, 2, 500, 0)
+    model = WholePlayOutcomeModel.fit(records)
+    legacy_config = replace(DEFAULT_CONFIG, snap_model_version=SnapModelVersion.FIELD_BINS)
+    legacy_model = WholePlayOutcomeModel.fit(records, config=legacy_config)
+
+    # WHEN each model resolves the state and the new model samples it
+    groups = model._groups_for(state, "rush")  # ruff: ignore[private-member-access] -- test each internal hierarchy level.
+    legacy_groups = legacy_model._groups_for(state, "rush")  # ruff: ignore[private-member-access] -- compare v1 backoff.
+    result = model.sample(state, call="rush", seed=17, k=50)
+
+    # THEN every near-goal level keeps exact spot, while legacy mode retains v1
+    assert [name for name, _ in groups] == ["goal_context", "goal_distance", "goal_down", "goal_spot", "call"]
+    assert [len(pool) for _, pool in groups] == [1, 2, 3, 4, 5]
+    assert [name for name, _ in legacy_groups] == ["context", "field", "distance", "down", "call"]
+    assert model.has_context(state, "rush") is True
+    assert model.has_context(replace(state, yardline_100=4), "rush") is False
+    assert model.model_version == SnapModelVersion.EXACT_GOAL_LINE.value
+    assert result["metadata"]["model_version"] == model.model_version
+    legacy_result = legacy_model.sample(state, call="rush", seed=17, k=50)
+    assert legacy_result["metadata"]["model_version"] == legacy_model.model_version
 
 
 def test_coverage_audit_reports_quarantined_play_types(tmp_path: Path) -> None:

@@ -275,7 +275,12 @@ def snap_evaluate(
 ) -> None:
     """Tune full-play outcome shrinkage on 2016-2017 and score 2018 onward."""
     try:
-        result = evaluate_snap_outcomes(source_dir, output, first_year=first_year, last_year=last_year)
+        result = evaluate_snap_outcomes(
+            source_dir,
+            output,
+            first_year=first_year,
+            last_year=last_year,
+        )
     except (OSError, SnapError) as error:
         _report_error(error)
     typer.echo(json.dumps({"output": str(output), "selected_outcome_k": result["selected_outcome_k"]}, indent=2))
