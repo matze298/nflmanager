@@ -9,7 +9,7 @@ percentage points in both validation seasons.
 ## Fixed validation
 
 The reproducible analysis in
-[`diagnose_touchdown_underprediction.py`](../../research/snap/diagnose_touchdown_underprediction.py)
+[`diagnose_touchdown_underprediction.py`](../../src/nfl_manager/research/snap/diagnose_touchdown_underprediction.py)
 uses only 2016 and 2017 as validation. The 2016 model trains on 1999–2015;
 the 2017 model trains on 1999–2016. Both use the v1 outcome hierarchy with
 shrinkage `k=200`, fixed before this diagnosis. Records use the supported
@@ -76,5 +76,5 @@ they do not enter the diagnosis or correction choice. See
 From the repository root, run:
 
 ```sh
-uv run python research/snap/diagnose_touchdown_underprediction.py
+uv run python -m nfl_manager.research.snap.diagnose_touchdown_underprediction
 ```
