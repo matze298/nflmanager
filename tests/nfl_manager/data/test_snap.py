@@ -21,6 +21,7 @@ from nfl_manager.data.snap.model import (
     sample_snap,
 )
 from nfl_manager.data.snap.rules import SAFETY_POINTS, TOUCHDOWN_POINTS
+from nfl_manager.research.snap.calibrate_touchdown_distance import validate_candidates
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -215,6 +216,71 @@ def test_goal_line_context_uses_exact_spot_at_every_backoff_level(tmp_path: Path
     assert result["metadata"]["model_version"] == model.model_version
     legacy_result = legacy_model.sample(state, call="rush", seed=17, k=50)
     assert legacy_result["metadata"]["model_version"] == legacy_model.model_version
+
+
+def test_exact_goal_line_candidates_extend_only_the_exact_spot_hierarchy(tmp_path: Path) -> None:
+    """Wider calibration candidates switch to exact pools at their configured limits."""
+    # GIVEN supported training records and candidate versions through 50 and 99
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+    records = load_play_records(tmp_path, first_year=2015, last_year=2015)
+    through_50 = WholePlayOutcomeModel.fit(
+        records,
+        config=replace(DEFAULT_CONFIG, snap_model_version=SnapModelVersion.EXACT_GOAL_LINE_50),
+    )
+    through_99 = WholePlayOutcomeModel.fit(
+        records,
+        config=replace(DEFAULT_CONFIG, snap_model_version=SnapModelVersion.EXACT_GOAL_LINE_99),
+    )
+
+    # WHEN each model resolves a state beyond the production 20-yard limit
+    state_at_30 = SnapState(1, 3, 30, 2, 500, 0)
+    state_at_90 = replace(state_at_30, yardline_100=90)
+
+    # THEN only candidates whose limits include the state use exact-yardline pools
+    assert [name for name, _ in through_50.outcome_pools_for(state_at_30, "rush")] == [
+        "goal_context",
+        "goal_distance",
+        "goal_down",
+        "goal_spot",
+        "call",
+    ]
+    assert [name for name, _ in through_50.outcome_pools_for(state_at_90, "rush")] == [
+        "context",
+        "field",
+        "distance",
+        "down",
+        "call",
+    ]
+    assert next(name for name, _ in through_99.outcome_pools_for(state_at_90, "rush")) == "goal_context"
+
+
+def test_touchdown_calibration_selection_is_limited_to_2016_and_2017(tmp_path: Path) -> None:
+    """The candidate selector reports only the prescribed rolling validation folds."""
+    # GIVEN the same small historical outcome pattern in training and both validation seasons
+    source = tmp_path / "play_by_play_2015.parquet"
+    _play_rows(source)
+    base = load_play_records(tmp_path, first_year=2015, last_year=2015)
+    records = [
+        replace(record, season=year, game_id=f"game-{year}", yardline_100=50)
+        for year in (1999, 2016, 2017)
+        for record in base
+    ]
+
+    # WHEN candidate limits are scored for calibration
+    report, selected = validate_candidates(records)
+
+    # THEN selection uses only the two rolling folds and honors the gain guardrail
+    assert report["folds"] == [
+        {"season": 2016, "training_through": 2015, "outside_20_plays": len(base)},
+        {"season": 2017, "training_through": 2016, "outside_20_plays": len(base)},
+    ]
+    candidate_scores = report["candidate_scores"]
+    assert isinstance(candidate_scores, list)
+    selected_row = next(
+        row for row in candidate_scores if isinstance(row, dict) and row.get("model_version") == selected.value
+    )
+    assert selected_row.get("passes_gain_guardrail") is True
 
 
 def test_coverage_audit_reports_quarantined_play_types(tmp_path: Path) -> None:

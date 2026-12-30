@@ -49,9 +49,21 @@ The comparison output reports v2 predicted and observed touchdown rates by goal 
 
 Most of the remaining shortfall is outside the 20, where v2 still uses the original field-position bins. Inside the 20, the predicted rate is also slightly low, but that band contributes less to the overall gap because it contains fewer plays. These measurements locate the residual; they do not identify the cause of the smaller inside-20 difference.
 
-## TODO: Improve touchdown estimation outside the 20
+## Outside-20 calibration
 
-The 21–99 yard region accounts for 88% of the 2016–17 validation residual and 71% of the pooled 2018–26 residual. Improve touchdown estimation in this region by testing finer field-position context and other goal-distance-aware approaches. Select changes using only 2016–17 validation; keep 2018–26 as held-out reporting data.
+The next calibration compared exact-yardline outcome pools through the 20, 50, and 99, all with `k=200`. Candidate selection used only 2016–17: each season was scored from a model trained on 1999 through the prior season. The primary metric was pooled outside-20 touchdown Brier. A candidate had to keep pooled outside-20 cumulative gain Brier at or below the current through-20 model; ties preferred the smaller exact-yardline range.
+
+| Exact-yardline limit | Outside-20 TD Brier | Outside-20 cumulative gain Brier | Gain guardrail | Decision |
+| ---: | ---: | ---: | --- | --- |
+| 20 | 0.01040023 | 4.22930500 | Pass | Selected baseline |
+| 50 | 0.01039444 | 4.22944040 | Fail | TD Brier lower by 0.00000579; gain Brier regressed by 0.00013540 |
+| 99 | 0.01039763 | 4.23383699 | Fail | TD Brier lower by 0.00000260; gain Brier regressed by 0.00453199 |
+
+The through-50 candidate had the lowest validation touchdown Brier, but it failed the gain guardrail. Through-99 also failed that guardrail. The selected model therefore remains the current through-20 version. No production default or sampling behavior changed.
+
+The selected version was then scored on 2018–26, with 2026 provisional. It produces the same predictions as the through-20 comparison model: pooled outside-20 touchdown Brier 0.01056808, predicted touchdown rate 0.75681% versus 1.08582% observed, and mean-yards MAE 5.98883 yards. The paired season-stratified 95% game bootstrap therefore has a zero delta and a zero-width interval for both outside-20 touchdown Brier and cumulative gain Brier. That interval is degenerate because the selected and reference versions are identical; it does not imply certainty about touchdown calibration generally.
+
+The outside-20 region still accounts for 88% of the 2016–17 validation residual and 71% of the pooled 2018–26 residual. Finer exact-yardline pools alone did not pass the joint validation criteria. **TODO:** improve touchdown estimation outside the 20 by testing approaches that preserve cumulative gain accuracy, such as goal-distance-aware hierarchical pooling or a coherent whole-play outcome model. Select the next change using only 2016–17 validation; keep 2018–26 as held-out reporting data.
 
 ## Reproduction
 
@@ -59,6 +71,7 @@ Run the source-package research module from the repository root:
 
 ```sh
 uv run python -m nfl_manager.research.snap.compare_snap_scoring > data/derived/pbp/snap-scoring-comparison.json
+uv run python -m nfl_manager.research.snap.calibrate_touchdown_distance > data/derived/pbp/outside20-touchdown-calibration.json
 ```
 
 The script records SHA-256 hashes for every input season file. It uses the sampler's cumulative-gain Brier implementation and the shared football metrics helper, including touchdown Brier, so the comparison follows the production hierarchy and scoring rules. Each held-out season's model sees only earlier seasons, beginning with 1999; no held-out outcomes enter that season's fit.

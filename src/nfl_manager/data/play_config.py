@@ -11,11 +11,18 @@ class SnapModelVersion(StrEnum):
 
     FIELD_BINS = "whole-play-hierarchical-v1"
     EXACT_GOAL_LINE = "whole-play-hierarchical-v2"
+    EXACT_GOAL_LINE_50 = "whole-play-hierarchical-v2-through-50"
+    EXACT_GOAL_LINE_99 = "whole-play-hierarchical-v2-through-99"
 
     @property
-    def uses_exact_goal_line(self) -> bool:
-        """Whether this version uses exact goal-line pools."""
-        return self is SnapModelVersion.EXACT_GOAL_LINE
+    def exact_goal_line_limit(self) -> int | None:
+        """Farthest yardline using exact-yardline outcome pools, if enabled."""
+        return {
+            SnapModelVersion.FIELD_BINS: None,
+            SnapModelVersion.EXACT_GOAL_LINE: 20,
+            SnapModelVersion.EXACT_GOAL_LINE_50: 50,
+            SnapModelVersion.EXACT_GOAL_LINE_99: 99,
+        }[self]
 
 
 @dataclass(frozen=True, slots=True)
