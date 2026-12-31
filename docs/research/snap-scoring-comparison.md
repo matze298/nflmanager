@@ -65,6 +65,33 @@ The selected version was then scored on 2018–26, with 2026 provisional. It pro
 
 The outside-20 region still accounts for 88% of the 2016–17 validation residual and 71% of the pooled 2018–26 residual. Finer exact-yardline pools alone did not pass the joint validation criteria. **TODO:** improve touchdown estimation outside the 20 by testing approaches that preserve cumulative gain accuracy, such as goal-distance-aware hierarchical pooling or a coherent whole-play outcome model. Select the next change using only 2016–17 validation; keep 2018–26 as held-out reporting data.
 
+## Right-censored touchdown gains
+
+The next experiment treats each non-turnover touchdown gain as right-censored at the donor play's goal distance. Non-touchdown non-turnover gains remain observed events. A discrete Kaplan–Meier tail estimates whether latent gain reaches each recipient threshold; events at the threshold remain in the `gain >= threshold` tail. The same tail supplies the touchdown probability at the recipient goal line and the physically capped gain distribution, while turnover gain outcomes remain unchanged. Both estimators are scored against gains capped to the recipient field bounds, so these gain Brier values are not directly comparable with the uncapped values above.
+
+This estimate assumes touchdown censoring distance is independent of latent gain length within each existing model pool. Field position can make censoring informative inside the broad outside-20 bins. The archive cannot reveal how far a particular touchdown play would have continued past its donor goal line, so the Kaplan–Meier tail borrows continuation support from other non-touchdown gains. These results validate a scoring distribution; they do **not** implement a sampled, continuation-augmented whole-play outcome. Production sampling and its default remain unchanged.
+
+| Data | Model | TD Brier | Capped gain Brier | Predicted TD rate | Observed TD rate |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2016–17 validation | Through-20 baseline | 0.01040023 | 4.22831742 | 0.71758% | 1.06727% |
+| 2016–17 validation | Right-censored KM | 0.01038350 | 4.22791619 | 1.13318% | 1.06727% |
+| 2018–26 held-out | Through-20 baseline | 0.01056808 | 4.22602251 | 0.75681% | 1.08582% |
+| 2018–26 held-out | Right-censored KM | 0.01055064 | 4.22558704 | 1.18375% | 1.08582% |
+
+Selection used only the prescribed rolling 2016–17 folds: train through 2015 for 2016 and through 2016 for 2017. On validation, the candidate lowered TD Brier by 0.00001673 and capped gain Brier by 0.00040123. The paired, season-stratified 95% game bootstrap intervals were [-0.00003201, -0.00000168] for TD Brier and [-0.00073511, -0.00007847] for capped gain Brier. It therefore passed both gates and was evaluated on 2018–26 afterward. Held-out paired intervals were [-0.00002510, -0.00000992] for TD Brier and [-0.00059542, -0.00027950] for capped gain Brier. The 2026 season remains provisional.
+
+| 2018–26 slice | Plays | TD Brier Δ | Capped gain Brier Δ | Baseline → KM predicted TD | Observed TD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 21–50 yards | 87,406 | -0.00004524 | -0.00089002 | 1.60019% → 2.44147% | 2.26071% |
+| 51–80 yards | 130,816 | -0.00000178 | -0.00013253 | 0.30029% → 0.50150% | 0.44643% |
+| 81–99 yards | 23,163 | -0.00000094 | -0.00043115 | 0.15261% → 0.29080% | 0.26335% |
+| Rush | 92,463 | -0.00000357 | -0.00017212 | 0.35727% → 0.55619% | 0.54400% |
+| Dropback | 148,922 | -0.00002605 | -0.00059898 | 1.00488% → 1.57339% | 1.42222% |
+
+Δ is right-censored KM minus the through-20 baseline; negative is lower Brier. Results are play-weighted, and the script reports the same slices for each validation fold.
+
+The candidate raises predicted touchdown rate above observed rate in both periods, even as its Brier scores improve. Its improvement is small in absolute Brier units. It is not ready to replace the production sampler: a continuation draw and its correlation with call, sacks, turnovers, and other donor outcomes remain unspecified. **TODO:** define and validate a coherent continuation-augmented sampled whole-play outcome, or reject the survival assumption if field-distance-dependent censoring cannot be justified. Do not assign a donor an individual post-goal gain as if it were observed.
+
 ## Reproduction
 
 Run the source-package research module from the repository root:
@@ -72,8 +99,9 @@ Run the source-package research module from the repository root:
 ```sh
 uv run python -m nfl_manager.research.snap.compare_snap_scoring > data/derived/pbp/snap-scoring-comparison.json
 uv run python -m nfl_manager.research.snap.calibrate_touchdown_distance > data/derived/pbp/outside20-touchdown-calibration.json
+uv run python -m nfl_manager.research.snap.censored_td_gain_calibration > data/derived/pbp/censored-td-gain-calibration.json
 ```
 
-The script records SHA-256 hashes for every input season file. It uses the sampler's cumulative-gain Brier implementation and the shared football metrics helper, including touchdown Brier, so the comparison follows the production hierarchy and scoring rules. Each held-out season's model sees only earlier seasons, beginning with 1999; no held-out outcomes enter that season's fit.
+Each JSON report records SHA-256 hashes for the input seasons used in that analysis. `compare_snap_scoring` uses the production sampler's gain CDF and shared football metrics. `calibrate_touchdown_distance` compares exact-yardline limits with the same production metrics. `censored_td_gain_calibration` uses its documented Kaplan–Meier tail and physically capped gain score; it hashes 1999–2017 for selection, and, only after the candidate passes validation, hashes and evaluates 2018–2026. Every rolling season is trained only on earlier seasons; 2026 is provisional. The derived JSON outputs are reproducible local artifacts and are not tracked in Git.
 
 *2026 is marked provisional because the local archive's current-year coverage may be incomplete.*
