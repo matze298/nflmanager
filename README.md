@@ -12,12 +12,12 @@ uv run --script setup.py
 uv run nflmanager --version
 ```
 
-## Play an offensive drive
+## Play against the computer
 
 With the [play archive](docs/app/play-data.md) downloaded, run
-`uv run nflmanager play drive --seed 42`. Choose a rush or dropback on
-each down. See the [drive guide](docs/app/cli.md#play-an-offensive-drive)
-for controls and replay.
+`uv run nflmanager play matchup --seed 42`. You call the offense and
+the computer responds. Each side gets two untimed possessions by default.
+See the [matchup guide](docs/app/cli.md#play-a-matchup) for rules and replay.
 
 ## Development
 
