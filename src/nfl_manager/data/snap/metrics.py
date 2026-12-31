@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_interfaces import FootballMetrics, PlayRecord, SnapState
+from nfl_manager.data.snap.kaplan_meier import survival_by_threshold
+from nfl_manager.data.snap.model import GAIN_THRESHOLDS
 
 if TYPE_CHECKING:
     from nfl_manager.data.snap.model import WholePlayOutcomeModel
@@ -26,6 +28,8 @@ class _Summary:
     turnovers: float
     explosive: float
     non_turnover_gains: tuple[int, ...]
+    turnover_gains: tuple[int, ...]
+    survival: dict[int, float] | None
 
 
 def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumulators avoid rescanning held-out plays.
@@ -44,7 +48,7 @@ def score_football_metrics(  # ruff: ignore[too-many-locals] -- one-pass accumul
     Returns:
         Rates and yards summaries on the supplied held-out cohort.
     """
-    pool_cache: dict[int, _Summary] = {}
+    pool_cache: dict[tuple[int, bool], _Summary] = {}
     prediction_cache: dict[tuple[object, ...], _Prediction] = {}
     predicted_yards = observed_yards = predicted_conversion = observed_conversion = 0.0
     predicted_mae = 0.0
@@ -131,7 +135,7 @@ def score_touchdown_brier_by_game(
     The grouped sums support paired game-level uncertainty estimates while
     reusing the whole-play model's touchdown probability calculation.
     """
-    pool_cache: dict[int, _Summary] = {}
+    pool_cache: dict[tuple[int, bool], _Summary] = {}
     prediction_cache: dict[tuple[object, ...], _Prediction] = {}
     games: dict[str, tuple[int, float]] = {}
     for record in records:
@@ -170,26 +174,27 @@ def _mixture_summary(
     state: SnapState,
     call: str,
     k: int,
-    pool_cache: dict[int, _Summary],
+    pool_cache: dict[tuple[int, bool], _Summary],
 ) -> _Prediction:
     """Return empirical mixture summaries for mean and three gain cutoffs."""
     groups = model.outcome_pools_for(state, call)
     call_records = groups[-1][1]
-    parent = _Prediction.from_pool(_cached_summary(call_records, pool_cache), state)
+    censored = model.config.snap_model_version.uses_censored_td_gain and state.yardline_100 > model.config.field_twenty
+    parent = _Prediction.from_pool(_cached_summary(call_records, pool_cache, censored=censored), state)
     for _, records in reversed(groups[:-1]):
         if records:
-            child = _cached_summary(records, pool_cache)
+            child = _cached_summary(records, pool_cache, censored=censored)
             parent = _blend(child, parent, k, state)
     return parent
 
 
-def _cached_summary(records: list[PlayRecord], cache: dict[int, _Summary]) -> _Summary:
+def _cached_summary(records: list[PlayRecord], cache: dict[tuple[int, bool], _Summary], *, censored: bool) -> _Summary:
     """Aggregate a stable hierarchy pool once for all held-out states.
 
     Returns:
         Cached moments and sorted non-turnover gains for the pool.
     """
-    key = id(records)
+    key = id(records), censored
     if key not in cache:
         count = len(records)
         good_gains = tuple(sorted(r.yards_gained for r in records if not (r.interception or r.fumble_lost)))
@@ -200,13 +205,41 @@ def _cached_summary(records: list[PlayRecord], cache: dict[int, _Summary]) -> _S
             turnovers=sum(r.interception or r.fumble_lost for r in records) / count,
             explosive=sum(r.yards_gained >= EXPLOSIVE_YARDS for r in records) / count,
             non_turnover_gains=good_gains,
+            turnover_gains=tuple(sorted(r.yards_gained for r in records if r.interception or r.fumble_lost)),
+            survival=(
+                survival_by_threshold([r for r in records if not (r.interception or r.fumble_lost)], GAIN_THRESHOLDS)
+                if censored
+                else None
+            ),
         )
     return cache[key]
 
 
-def _at_threshold(summary: _Summary, threshold: int) -> float:
-    """Return the mixture mass of non-turnover gains reaching a threshold."""
-    return (len(summary.non_turnover_gains) - bisect_left(summary.non_turnover_gains, threshold)) / summary.count
+def _at_threshold(summary: _Summary, threshold: int, state: SnapState, *, include_turnovers: bool = False) -> float:
+    """Return the non-turnover tail, optionally including turnover gains."""
+    turnover = (len(summary.turnover_gains) - bisect_left(summary.turnover_gains, threshold)) / summary.count
+    if summary.survival is None:
+        nonturnover = len(summary.non_turnover_gains) - bisect_left(summary.non_turnover_gains, threshold)
+    elif threshold <= state.yardline_100 - 100:
+        nonturnover = len(summary.non_turnover_gains)
+    elif threshold > state.yardline_100:
+        nonturnover = 0
+    else:
+        nonturnover = len(summary.non_turnover_gains) * summary.survival.get(threshold, 0.0)
+    return nonturnover / summary.count + (turnover if include_turnovers else 0.0)
+
+
+def _mean_yards(summary: _Summary, state: SnapState) -> float:
+    """Return the mean gain after the recipient field cap for the KM model."""
+    if summary.survival is None:
+        return summary.yards
+    lower = state.yardline_100 - 100
+    nonturnover_count = len(summary.non_turnover_gains)
+    capped_nonturnover_sum = lower * nonturnover_count + sum(
+        nonturnover_count * summary.survival.get(threshold, 0.0)
+        for threshold in range(lower + 1, state.yardline_100 + 1)
+    )
+    return (capped_nonturnover_sum + sum(summary.turnover_gains)) / summary.count
 
 
 @dataclass(frozen=True)
@@ -225,12 +258,12 @@ class _Prediction:
     def from_pool(cls, pool: _Summary, state: SnapState) -> _Prediction:
         return cls(
             count=pool.count,
-            yards=pool.yards,
-            conversion=_at_threshold(pool, state.yards_to_go),
+            yards=_mean_yards(pool, state),
+            conversion=_at_threshold(pool, state.yards_to_go, state),
             sacks=pool.sacks,
             turnovers=pool.turnovers,
-            explosive=pool.explosive,
-            touchdowns=_at_threshold(pool, state.yardline_100),
+            explosive=_at_threshold(pool, EXPLOSIVE_YARDS, state, include_turnovers=True),
+            touchdowns=_at_threshold(pool, state.yardline_100, state),
         )
 
 

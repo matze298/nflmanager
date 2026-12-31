@@ -13,14 +13,17 @@ parent using shrinkage k. Sampling follows the same mixture and draws one donor
 play, so relationships between outcome fields remain intact. The result records
 the seed, model version, donor, support at each level and the selected level.
 
-Both `snap` and `snap-evaluate` use the exact-goal-line model version recorded
-in the shared play-model config. For states within 20 yards of the goal line,
-each finer support pool uses the exact yardline before backing off through down,
-distance and game context to the call-only pool. The pooled predicted touchdown
-rate is 3.596%, compared with 3.014% from the historical field-bin baseline and
-3.991% observed. The baseline exists only for the research comparison; there is
-no production CLI switch. See the [scoring comparison](../research/snap-scoring-comparison.md)
-for validation and frozen held-out results.
+Both `snap` and `snap-evaluate` use the shared default model. Within 20
+yards of the goal it uses exact yardline pools. Farther out, a historical
+touchdown tells us the play reached its original goal line. If the new
+goal line is farther away, the sampler draws a possible continuation from
+the selected pool's Kaplan–Meier gain distribution using the snap seed.
+For example, a 25-yard touchdown replayed from the 40 can end short of
+the end zone or reach it. The original play remains in `donor_outcome`.
+The adjusted gain determines the new score and field position.
+
+See the [scoring comparison](../research/snap-scoring-comparison.md#right-censored-touchdown-gains)
+for the estimate's assumptions and measured touchdown bias.
 
 For repeated sampling, fit `WholePlayOutcomeModel` once from eligible
 `PlayRecord` values, then call `model.sample(state, call=..., seed=..., k=...)`

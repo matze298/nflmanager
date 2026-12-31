@@ -10,8 +10,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from nfl_manager.data.play_config import DEFAULT_CONFIG
+from nfl_manager.data.play_config import DEFAULT_CONFIG, PlayModelConfig, SnapModelVersion
 from nfl_manager.data.play_interfaces import GameBootstrap, PlayRecord, SnapState
+from nfl_manager.data.snap.kaplan_meier import survival_by_threshold
 from nfl_manager.data.snap.model import GAIN_THRESHOLDS, WholePlayOutcomeModel, load_play_records, paired_game_bootstrap
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ LAST_EVALUATION_YEAR = DEFAULT_CONFIG.provisional_season
 SHRINKAGE_K = 200
 DISTANCE_BANDS = ((21, 50), (51, 80), (81, 99))
 CALLS = ("rush", "dropback")
+BASELINE_CONFIG = PlayModelConfig(snap_model_version=SnapModelVersion.EXACT_GOAL_LINE)
 type GameLoss = tuple[int, str, int, float, float]
 type PoolPrediction = tuple[list[float], float]
 type PoolSummary = tuple[int, int, list[int], list[int], dict[int, float] | None]
@@ -120,7 +122,7 @@ def _validate(records: list[PlayRecord]) -> dict[str, object]:  # ruff: ignore[t
         if not training or not held_out:
             msg = f"Validation season {season} lacks training or outside-20 held-out plays."
             raise ValueError(msg)
-        model = WholePlayOutcomeModel.fit(training)
+        model = WholePlayOutcomeModel.fit(training, config=BASELINE_CONFIG)
         score_cache = _new_score_cache()
         baseline = _score(model, held_out, censored=False, cache=score_cache)
         censored = _score(model, held_out, censored=True, cache=score_cache)
@@ -187,7 +189,7 @@ def _evaluate_selected(records: list[PlayRecord]) -> dict[str, object]:
         held_out = [record for record in by_season[season] if record.yardline_100 > DEFAULT_CONFIG.field_twenty]
         if not held_out:
             continue
-        model = WholePlayOutcomeModel.fit(training)
+        model = WholePlayOutcomeModel.fit(training, config=BASELINE_CONFIG)
         score_cache = _new_score_cache()
         baseline = _score(model, held_out, censored=False, cache=score_cache)
         censored = _score(model, held_out, censored=True, cache=score_cache)
@@ -383,29 +385,7 @@ def _kaplan_meier(records: list[PlayRecord]) -> dict[int, float]:
     Returns:
         Survival probability at every configured integer gain threshold.
     """
-    events: dict[int, int] = defaultdict(int)
-    censors: dict[int, int] = defaultdict(int)
-    for record in records:
-        if record.touchdown:
-            censors[record.yardline_100] += 1
-        else:
-            events[record.yards_gained] += 1
-    risk = len(records)
-    survival = 1.0
-    result: dict[int, float] = {}
-    times = sorted(events.keys() | censors.keys())
-    cursor = 0
-    for threshold in GAIN_THRESHOLDS:
-        while cursor < len(times) and times[cursor] < threshold:
-            time = times[cursor]
-            event_count = events.get(time, 0)
-            censor_count = censors.get(time, 0)
-            if event_count and risk:
-                survival *= (risk - event_count) / risk
-            risk -= event_count + censor_count
-            cursor += 1
-        result[threshold] = max(0.0, survival)
-    return result
+    return survival_by_threshold(records, GAIN_THRESHOLDS)
 
 
 def _score_slices(

@@ -8,7 +8,7 @@ The comparison uses clean regulation rush and dropback records loaded from local
 
 V1 uses the existing field-position hierarchy for touchdown probability. V2 splits the field-position context into exact yardline groups for every snap with 20 yards or fewer to the goal line, with the same nested empirical shrinkage and fallback hierarchy. Outside that range, the prior context hierarchy remains in place.
 
-V1 and v2 are settings of the same `WholePlayOutcomeModel`, using one sampler and one scoring implementation. Production uses the version in the shared `DEFAULT_CONFIG`, which is v2. The research comparison creates the field-bin baseline by replacing only that typed config value; production APIs and CLI commands have no model-version switch.
+V1 and v2 are settings of the same `WholePlayOutcomeModel`, using one sampler and one scoring implementation. V2 was the default during this comparison. The research comparison creates the field-bin baseline by replacing only that typed config value; production APIs and CLI commands have no model-version switch.
 
 Cumulative gain Brier is the mean per-play sum of squared errors over the 199 cumulative thresholds from -99 through 99; smaller is better. Touchdown Brier is the mean per-play squared error between the predicted probability of a gain reaching the goal line and the observed play-by-play touchdown label. Turnovers remain in the cohort and count as non-touchdowns; predicted touchdown probability is based on non-turnover gains reaching the goal line. Predicted and observed rates are play weighted. MAE is the absolute error of the predicted mean yards gained.
 
@@ -59,7 +59,7 @@ The next calibration compared exact-yardline outcome pools through the 20, 50, a
 | 50 | 0.01039444 | 4.22944040 | Fail | TD Brier lower by 0.00000579; gain Brier regressed by 0.00013540 |
 | 99 | 0.01039763 | 4.23383699 | Fail | TD Brier lower by 0.00000260; gain Brier regressed by 0.00453199 |
 
-The through-50 candidate had the lowest validation touchdown Brier, but it failed the gain guardrail. Through-99 also failed that guardrail. The selected model therefore remains the current through-20 version. No production default or sampling behavior changed.
+The through-50 candidate had the lowest validation touchdown Brier, but it failed the gain guardrail. Through-99 also failed that guardrail. This experiment retained the through-20 baseline.
 
 The selected version was then scored on 2018–26, with 2026 provisional. It produces the same predictions as the through-20 comparison model: pooled outside-20 touchdown Brier 0.01056808, predicted touchdown rate 0.75681% versus 1.08582% observed, and mean-yards MAE 5.98883 yards. The paired season-stratified 95% game bootstrap therefore has a zero delta and a zero-width interval for both outside-20 touchdown Brier and cumulative gain Brier. That interval is degenerate because the selected and reference versions are identical; it does not imply certainty about touchdown calibration generally.
 
@@ -69,7 +69,7 @@ The outside-20 region still accounts for 88% of the 2016–17 validation residua
 
 The next experiment treats each non-turnover touchdown gain as right-censored at the donor play's goal distance. Non-touchdown non-turnover gains remain observed events. A discrete Kaplan–Meier tail estimates whether latent gain reaches each recipient threshold; events at the threshold remain in the `gain >= threshold` tail. The same tail supplies the touchdown probability at the recipient goal line and the physically capped gain distribution, while turnover gain outcomes remain unchanged. Both estimators are scored against gains capped to the recipient field bounds, so these gain Brier values are not directly comparable with the uncapped values above.
 
-This estimate assumes touchdown censoring distance is independent of latent gain length within each existing model pool. Field position can make censoring informative inside the broad outside-20 bins. The archive cannot reveal how far a particular touchdown play would have continued past its donor goal line, so the Kaplan–Meier tail borrows continuation support from other non-touchdown gains. These results validate a scoring distribution; they do **not** implement a sampled, continuation-augmented whole-play outcome. Production sampling and its default remain unchanged.
+This estimate assumes touchdown censoring distance is independent of latent gain length within each existing model pool. Field position can make censoring informative inside the broad outside-20 bins. The archive cannot reveal how far a particular touchdown play would have continued past its donor goal line, so the Kaplan–Meier tail borrows continuation support from other non-touchdown gains. These results measure the predicted distribution. The [snap sampler](../app/play-snap.md) now uses it outside the 20.
 
 | Data | Model | TD Brier | Capped gain Brier | Predicted TD rate | Observed TD rate |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -90,7 +90,7 @@ Selection used only the prescribed rolling 2016–17 folds: train through 2015 f
 
 Δ is right-censored KM minus the through-20 baseline; negative is lower Brier. Results are play-weighted, and the script reports the same slices for each validation fold.
 
-The candidate raises predicted touchdown rate above observed rate in both periods, even as its Brier scores improve. Its improvement is small in absolute Brier units. It is not ready to replace the production sampler: a continuation draw and its correlation with call, sacks, turnovers, and other donor outcomes remain unspecified. **TODO:** define and validate a coherent continuation-augmented sampled whole-play outcome, or reject the survival assumption if field-distance-dependent censoring cannot be justified. Do not assign a donor an individual post-goal gain as if it were observed.
+The candidate raises predicted touchdown rate above observed rate in both periods, even as its Brier scores improve. Its improvement is small in absolute Brier units. The sampler keeps the selected donor’s other outcome fields. For a touchdown censored at distance c, the discrete estimator processes observed stops at c before removing censored plays. The conditional chance of reaching t > c is S(t) / S(c+1), where S(t) is the pool probability of gaining at least t yards. If the final observations are censored, the remaining probability carries through to the recipient goal line. Sparse pools can therefore overstate long touchdowns. The observed data cannot establish how the donor’s other outcomes would change during a longer play. Follow-up checks are in the [game roadmap](../plans/headless-game.md).
 
 ## Reproduction
 

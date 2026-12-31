@@ -56,7 +56,10 @@ def _score_years(records: list[PlayRecord], years: Sequence[int]) -> list[dict[s
         training = [record for record in records if record.season < season]
         held_out = [record for record in records if record.season == season]
         v1 = WholePlayOutcomeModel.fit(training, config=field_bin_config)
-        v2 = WholePlayOutcomeModel.fit(training)
+        v2 = WholePlayOutcomeModel.fit(
+            training,
+            config=replace(DEFAULT_CONFIG, snap_model_version=SnapModelVersion.EXACT_GOAL_LINE),
+        )
         v1_metrics = _metrics(v1, held_out)
         v2_metrics = _metrics(v2, held_out)
         results.append(

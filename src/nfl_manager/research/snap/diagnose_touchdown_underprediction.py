@@ -6,10 +6,12 @@ from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
 
+from nfl_manager.data.play_config import PlayModelConfig, SnapModelVersion
 from nfl_manager.data.play_interfaces import PlayRecord, SnapState
 from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
 
 K = 200
+BASELINE_CONFIG = PlayModelConfig(snap_model_version=SnapModelVersion.EXACT_GOAL_LINE)
 TRAIN_LAST = {2016: 2015, 2017: 2016}
 type PoolSummary = tuple[int, tuple[int, ...], tuple[int, ...]]
 
@@ -78,7 +80,7 @@ def main() -> None:
     )
     for season, train_last in TRAIN_LAST.items():
         model = WholePlayOutcomeModel.fit(
-            [record for year in range(1999, train_last + 1) for record in by_season[year]]
+            [record for year in range(1999, train_last + 1) for record in by_season[year]], config=BASELINE_CONFIG
         )
         validation = by_season[season]
         totals = [0.0, 0.0, 0.0, 0.0]

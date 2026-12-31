@@ -11,7 +11,9 @@ import pytest
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG, SnapModelVersion
 from nfl_manager.data.play_interfaces import PlayRecord, SnapState
+from nfl_manager.data.snap.metrics import score_football_metrics
 from nfl_manager.data.snap.model import (
+    GAIN_THRESHOLDS,
     WholePlayOutcomeModel,
     apply_transition,
     audit_snap_coverage,
@@ -38,6 +40,8 @@ EVALUATION_SEASON = 2018
 THREE_SUPPORTED_PLAYS = 3
 BOOTSTRAP_REPLICATES = 10_000
 BOOTSTRAP_SEED = 20261228
+KM_DONOR_DISTANCE = 10
+KM_RECIPIENT_DISTANCE = 25
 
 
 def _play_rows(path: Path, year: int = 2015) -> None:
@@ -212,7 +216,7 @@ def test_goal_line_context_uses_exact_spot_at_every_backoff_level(tmp_path: Path
     assert [name for name, _ in legacy_groups] == ["context", "field", "distance", "down", "call"]
     assert model.has_context(state, "rush") is True
     assert model.has_context(replace(state, yardline_100=4), "rush") is False
-    assert model.model_version == SnapModelVersion.EXACT_GOAL_LINE.value
+    assert model.model_version == SnapModelVersion.CENSORED_TD_GAIN.value
     assert result["metadata"]["model_version"] == model.model_version
     legacy_result = legacy_model.sample(state, call="rush", seed=17, k=50)
     assert legacy_result["metadata"]["model_version"] == legacy_model.model_version
@@ -416,6 +420,50 @@ def test_sample_bounds_nonturnover_gain_and_preserves_raw_donor_gain(tmp_path: P
     assert result["outcome"]["yards_gained"] == BOUNDARY_GAIN
     assert result["donor_outcome"]["yards_gained"] == RAW_DONOR_GAIN
     assert result["outcome"]["touchdown"] is True
+
+
+def test_censored_td_sampler_and_scores_share_the_capped_km_tail() -> None:
+    """An outside-20 touchdown donor continues to the same tail scored by metrics."""
+    # GIVEN a censored model whose only non-turnover donor is a touchdown ten yards out
+    donor = PlayRecord(
+        season=2015,
+        game_id="g1",
+        play_id=1,
+        down=1,
+        yards_to_go=5,
+        yardline_100=KM_DONOR_DISTANCE,
+        quarter=1,
+        half_seconds_remaining=900,
+        score_differential=0,
+        call="rush",
+        yards_gained=10,
+        complete_pass=False,
+        sack=False,
+        scramble=False,
+        interception=False,
+        fumble_lost=False,
+        touchdown=True,
+    )
+    config = replace(DEFAULT_CONFIG, snap_model_version=SnapModelVersion.CENSORED_TD_GAIN)
+    model = WholePlayOutcomeModel.fit([donor], config=config)
+    state = SnapState(1, 5, KM_RECIPIENT_DISTANCE, 1, 900, 0)
+
+    # WHEN the sampler selects that donor and the same state is scored
+    seed = next(
+        value
+        for value in range(100)
+        if model.sample(state, call="rush", seed=value, k=1)["metadata"]["donor"]["play_id"] == 1
+    )
+    result = model.sample(state, call="rush", seed=seed, k=1)
+    cdf = model._cdf(state, "rush", None)  # ruff: ignore[private-member-access] -- compare public sampler/scorer distribution.
+    metrics = score_football_metrics(model, [replace(donor, yardline_100=25)], 200)
+
+    # THEN raw donor metadata stays intact while the capped KM tail reaches the recipient line
+    assert result["donor_outcome"]["yards_gained"] == KM_DONOR_DISTANCE
+    assert result["outcome"]["yards_gained"] == KM_RECIPIENT_DISTANCE
+    assert result["outcome"]["touchdown"] is True
+    assert cdf[KM_RECIPIENT_DISTANCE - min(GAIN_THRESHOLDS)] == pytest.approx(metrics["predicted_touchdown_rate"])
+    assert metrics["predicted_touchdown_rate"] == pytest.approx(1.0)
 
 
 def test_paired_game_bootstrap_keeps_unequal_games_paired_within_season() -> None:

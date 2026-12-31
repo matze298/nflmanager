@@ -13,6 +13,7 @@ class SnapModelVersion(StrEnum):
     EXACT_GOAL_LINE = "whole-play-hierarchical-v2"
     EXACT_GOAL_LINE_50 = "whole-play-hierarchical-v2-through-50"
     EXACT_GOAL_LINE_99 = "whole-play-hierarchical-v2-through-99"
+    CENSORED_TD_GAIN = "whole-play-hierarchical-v3-censored-td-gain"
 
     @property
     def exact_goal_line_limit(self) -> int | None:
@@ -22,7 +23,13 @@ class SnapModelVersion(StrEnum):
             SnapModelVersion.EXACT_GOAL_LINE: 20,
             SnapModelVersion.EXACT_GOAL_LINE_50: 50,
             SnapModelVersion.EXACT_GOAL_LINE_99: 99,
+            SnapModelVersion.CENSORED_TD_GAIN: 20,
         }[self]
+
+    @property
+    def uses_censored_td_gain(self) -> bool:
+        """Whether touchdown gains use the right-censored KM tail."""
+        return self is SnapModelVersion.CENSORED_TD_GAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +51,7 @@ class PlayModelConfig:
     field_twenty: int = 20
     field_midfield: int = 50
     field_own_territory: int = 80
-    snap_model_version: SnapModelVersion = SnapModelVersion.EXACT_GOAL_LINE
+    snap_model_version: SnapModelVersion = SnapModelVersion.CENSORED_TD_GAIN
 
     def distance_bin(self, value: int) -> str:
         """Return the yards to go category used by both models."""
