@@ -87,3 +87,27 @@ def test_drive_cli_quit_returns_incomplete_summary(
     assert result.exit_code == 0, result.output
     assert "Drive incomplete: manager quit or input ended" in result.output
     assert "calls=[]" in result.output
+
+
+def test_matchup_cli_runs_opponent_and_reports_tie(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The automated opponent plays immediately and the final tie is valid."""
+    # GIVEN an available local fixture archive with a touchdown donor
+    source_dir = tmp_path / "pbp"
+    source_dir.mkdir()
+    (source_dir / "play_by_play_1999.parquet").write_bytes(b"fixture snapshot")
+    monkeypatch.setattr(game_cli, "load_play_records", lambda *_args, **_kwargs: _records())
+    # WHEN one manager call completes a one-possession-per-side matchup
+    result = CliRunner().invoke(
+        cli.app,
+        ["play", "matchup", "--seed", "42", "--possessions-per-side", "1", "--source-dir", str(source_dir)],
+        input="r\n",
+    )
+    # THEN the opponent's play, tied result, and replay identity are displayed
+    assert result.exit_code == 0, result.output
+    assert "Opponent plays:" in result.output
+    assert "Matchup complete: Tie." in result.output
+    assert "possessions_per_side=1" in result.output
+    assert '"owner": "Opponent"' in result.output

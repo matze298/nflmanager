@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-from unittest.mock import create_autospec
-
 import pytest
 
 from nfl_manager.data.play_interfaces import Outcome, SnapResult, SnapState, StateRecord
-from nfl_manager.data.snap.model import WholePlayOutcomeModel
 from nfl_manager.data.snap.rules import TOUCHDOWN_POINTS
 from nfl_manager.game.drive import INITIAL_STATE, DriveError, DriveSession, play_drive, snap_seed
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+from tests.nfl_manager.game.samplers import fixed_sampler
 
 INITIAL_GAIN_TOTAL = 10
 TEST_SHRINKAGE = 200
@@ -74,23 +68,11 @@ def _result(  # ruff: ignore[too-many-parameters] -- compact fixture builder exp
     }
 
 
-def _sampler(results: Sequence[SnapResult]) -> WholePlayOutcomeModel:
-    """Create a model-shaped sampler with fixed transitions.
-
-    Returns:
-        An autospecced sampler that yields the supplied transitions.
-    """
-    sampler = create_autospec(WholePlayOutcomeModel, instance=True, spec_set=True)
-    sampler.sample.side_effect = results
-    assert isinstance(sampler, WholePlayOutcomeModel)
-    return sampler
-
-
 def test_drive_carries_conversion_and_ends_on_failed_fourth_down() -> None:
     """A drive carries next state until a failed fourth down changes possession."""
     # GIVEN a conversion followed by a failed fourth-down transition
     continued = SnapState(4, 10, 68, 1, 1800, 0)
-    sampler = _sampler(
+    sampler = fixed_sampler(
         [
             _result(gain=7, next_state=continued),
             _result(gain=3, possession_changed=True, next_state=SnapState(1, 7, 35, 1, 1800, 0)),
@@ -143,7 +125,7 @@ def test_drive_terminal_and_unsupported_transitions(
 ) -> None:
     """Scoring and unsupported transitions produce the appropriate summary."""
     # GIVEN one terminal or unsupported play result
-    session = DriveSession(_sampler([result]), seed=10, k=TEST_SHRINKAGE)
+    session = DriveSession(fixed_sampler([result]), seed=10, k=TEST_SHRINKAGE)
     # WHEN the first call is sampled
     session.step("rush")
     summary = session.finish()
@@ -158,8 +140,8 @@ def test_play_drive_replays_identical_seeded_calls() -> None:
     """The same drive seed and call sequence reproduce the logged seeds."""
     # GIVEN two samplers with equivalent fixed outcomes
     results = [_result(gain=4, next_state=SnapState(2, 6, 71, 1, 1800, 0))]
-    first_sampler = _sampler(results)
-    second_sampler = _sampler(results)
+    first_sampler = fixed_sampler(results)
+    second_sampler = fixed_sampler(results)
     # WHEN the same incomplete call sequence is replayed
     first = play_drive(first_sampler, seed=5, calls=["rush"], k=TEST_SHRINKAGE)
     second = play_drive(second_sampler, seed=5, calls=["rush"], k=TEST_SHRINKAGE)

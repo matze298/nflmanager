@@ -60,12 +60,14 @@ class DriveResult:
 class DriveSession:
     """Stateful drive runner that accepts exactly one call per step."""
 
-    def __init__(self, sampler: WholePlayOutcomeModel, *, seed: int, k: int) -> None:
-        """Create a drive at first and ten on the offense's 25."""
+    def __init__(
+        self, sampler: WholePlayOutcomeModel, *, seed: int, k: int, initial_state: SnapState = INITIAL_STATE
+    ) -> None:
+        """Create a drive at the supplied state, defaulting to first and ten on the offense's 25."""
         self._sampler = sampler
         self._seed = seed
         self._k = k
-        self._state: SnapState | None = INITIAL_STATE
+        self._state: SnapState | None = initial_state
         self._final_state: SnapState | None = None
         self._plays: list[DrivePlay] = []
         self._reason = "drive is still in progress"
@@ -77,6 +79,11 @@ class DriveSession:
     def state(self) -> SnapState | None:
         """State awaiting a call, or None after the drive ends."""
         return self._state
+
+    @property
+    def play_count(self) -> int:
+        """Number of sampled plays so far."""
+        return len(self._plays)
 
     def step(self, call: str) -> DrivePlay:  # ruff: ignore[too-many-branches] -- applies ordered transition end rules.
         """Apply one manager call and return its recorded play.

@@ -6,13 +6,12 @@ converting, losing possession and scoring for each choice. Let a manager
 override the automated call. Defer player ratings and scheme effects until
 the league baseline works. See the [evidence and download](../research/play-outcomes.md).
 
-## Next milestone — alternate possessions
+## Next milestone — timed play
 
-Build on the [playable offensive drive](../app/cli.md#play-an-offensive-drive).
-Let the manager call the offense and watch an automated opponent respond.
-Keep a running score and possession log. Define how to start the next
-possession after scores and turnovers with unknown recovery spots before
-connecting drives. Keep the two teams league-average for this milestone.
+Build on the [untimed matchup](../app/cli.md#play-a-matchup). Track time
+across snaps and possession changes. Start with one half and verify clock
+stops, runoff and expiration before adding timeouts and end-of-half calls.
+Replace simplified restarts as kicking and recovery rules become available.
 
 ### Deferred calibration
 
@@ -27,9 +26,9 @@ these gaps affect decisions or scoring across possessions.
 - Compare drive lengths, turnovers and touchdown rates with historical
   drives under comparable starting conditions and fourth-down choices.
 
-## Playable milestones after the first drive
+## Playable milestones after the untimed matchup
 
-1. Alternate possessions against an automated opponent and keep score.
+1. Play a timed half with the automated opponent.
 2. Play regulation with a clock, timeouts, kicking decisions and special teams.
 3. Introduce team and player differences once league-average games work.
 4. Connect games to the schedule, standings and roster decisions for a season.
