@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -57,15 +57,6 @@ class TrainingCallPolicy:
         return (local["dropback"] + self._k * down_rate) / (sum(local.values()) + self._k)
 
 
-def _stream_seed(seed: int, stream: str, index: int = 0) -> int:
-    digest = hashlib.sha256(f"nfl-manager-matchup:{seed}:{stream}:{index}".encode()).digest()
-    return int.from_bytes(digest[:8], "big")
-
-
-def _unit(seed: int) -> float:
-    return (seed >> 11) / (1 << 53)
-
-
 @dataclass(frozen=True)
 class MatchupResult:
     """Completed matchup summary with possession logs and final score."""
@@ -100,6 +91,12 @@ class MatchupSession:
             message = "possessions_per_side must be positive"
             raise ValueError(message)
         self._sampler, self._policy, self._seed, self._k = sampler, policy, seed, k
+        self._outcome_rng = random.Random(  # ruff: ignore[suspicious-non-cryptographic-random-usage] -- deterministic game replay.
+            f"nfl-manager-matchup:outcome:{seed}"
+        )
+        self._call_rng = random.Random(  # ruff: ignore[suspicious-non-cryptographic-random-usage] -- deterministic game replay.
+            f"nfl-manager-matchup:call:{seed}"
+        )
         self._limit = possessions_per_side
         self._manager_score = self._opponent_score = 0
         self._drives: list[tuple[str, DriveResult]] = []
@@ -171,9 +168,7 @@ class MatchupSession:
         state = SnapState(
             base.down, base.yards_to_go, base.yardline_100, base.quarter, base.seconds_remaining, differential
         )
-        return DriveSession(
-            self._sampler, seed=_stream_seed(self._seed, "outcome", possession_index), k=self._k, initial_state=state
-        )
+        return DriveSession(self._sampler, seed=self._outcome_rng.getrandbits(64), k=self._k, initial_state=state)
 
     def _finish_drive(self) -> None:
         session = self._session
@@ -209,8 +204,7 @@ class MatchupSession:
         while self._owner == "Opponent" and self._session is not None and self._session.state is not None:
             state = self._session.state
             probability = self._policy.dropback_probability(state)
-            seed = _stream_seed(self._seed, f"call:{len(self._drives)}", self._session.play_count)
-            call = "dropback" if _unit(seed) < probability else "rush"
+            call = "dropback" if self._call_rng.random() < probability else "rush"
             self._session.step(call)
         if self._owner == "Opponent" and self._session is not None:
             self._finish_drive()

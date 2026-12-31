@@ -23,12 +23,12 @@ app = typer.Typer(help="Play an untimed NFL matchup", no_args_is_help=True)
 def _training_data(
     source_dir: Path, training_cutoff: int | None
 ) -> tuple[WholePlayOutcomeModel, TrainingCallPolicy, int, str]:
-    """Build historical outcome pools and call rates once for this launch.
+    """Fit the archive-backed outcome and call models once for this launch.
 
-    The outcome model supplies the same season-filtered historical pools to both
-    offenses, while the call policy supplies the opponent's historical rates.
-    Neither is a prebuilt model; both are rebuilt at launch and reused throughout
-    the matchup.
+    The outcome sampler needs eligible historical plays as donors so it can keep
+    each play's gain and outcome fields together. The package does not include a
+    fitted archive model. Build the pools from the selected local seasons once,
+    then reuse them across both offenses and all snaps.
 
     Returns:
         The fitted outcome sampler, fitted call policy, final season, and input snapshot hash.
