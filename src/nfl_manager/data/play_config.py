@@ -41,6 +41,7 @@ class PlayModelConfig:
     first_evaluation_season: int = 2018
     provisional_season: int = 2026
     shrinkage_candidates: tuple[int, ...] = (10, 50, 200)
+    outcome_shrinkage_k: int = 200
     bootstrap_replicates: int = 10_000
     bootstrap_seed: int = 20261228
     late_half_seconds: int = 120
