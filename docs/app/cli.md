@@ -44,34 +44,16 @@ are no returns, extra points or clock management. The computer estimates
 how often to drop back from historical calls in similar situations. The
 score differential is relative to the team currently on offense.
 
-Use the [drive replay settings](#play-an-offensive-drive) and the same
-possession count to replay a matchup. Only your offensive calls need to
-be entered again. The computer's choices use a separate random stream
-from the play outcomes.
+### Local data and replay
 
-## Play an offensive drive
+The package ships without a fitted model. At launch the game reads the
+local archive to build [snap outcome pools](play-snap.md) for both teams
+and call probabilities for the computer. These stay fixed for the entire
+matchup. A new launch rebuilds them from the selected seasons.
 
-Start first-and-ten at your own 25. Choose a rush or dropback on every
-down, including fourth down. The drive is untimed. The [snap model](play-snap.md)
-uses a tied game at the start of the first quarter throughout the drive.
-
-After [downloading the play archive](play-data.md), run this command offline.
-
-```console
-uv run nflmanager play drive --seed 42
-```
-
-Enter `r` to rush, `d` to drop back or `q` to quit. The next prompt shows
-the updated down, distance and field position. A touchdown scores six for
-the offense and a safety scores two for the defense. A turnover or failed
-fourth down ends the drive without a score. The simulation stops before
-any return, extra point or opposing possession.
-
-The default archive is `data/raw/pbp`. Use `--source-dir` to select another
-directory or `--training-cutoff 2025` to exclude later seasons. The final
-summary includes the play log, net yards, points and a replay record.
-Quitting or reaching the end of input leaves the drive incomplete.
-
-To replay a drive, use the same seed, model version, local data and training
-seasons, then enter the same calls in order. A refreshed archive can change
-the result even with the same seed.
+Use `--source-dir` to change the default archive directory (`data/raw/pbp`)
+or `--training-cutoff 2025` to exclude later seasons. To replay a matchup,
+use the same archive, model version, cutoff, seed and possession count.
+Enter the manager's calls from the replay record in order. The computer's
+choices use a separate random stream from the play outcomes. Check the
+snapshot hash if results differ after an archive refresh.
