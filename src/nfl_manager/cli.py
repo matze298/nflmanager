@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from nfl_manager.data.cli import app as data_app
+from nfl_manager.game.cli import app as play_app
 
 app = typer.Typer(name="nflmanager", help="NFL Manager simulation tools", no_args_is_help=True)
 
@@ -45,6 +46,7 @@ def root(
 
 
 app.add_typer(data_app, name="data")
+app.add_typer(play_app, name="play")
 
 
 def main() -> None:

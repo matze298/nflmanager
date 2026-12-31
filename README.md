@@ -12,6 +12,13 @@ uv run --script setup.py
 uv run nflmanager --version
 ```
 
+## Play an offensive drive
+
+With the [play archive](docs/app/play-data.md) downloaded, run
+`uv run nflmanager play drive --seed 42`. Choose a rush or dropback on
+each down. See the [drive guide](docs/app/cli.md#play-an-offensive-drive)
+for controls and replay.
+
 ## Development
 
 ```console

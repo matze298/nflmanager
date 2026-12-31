@@ -1,0 +1,184 @@
+"""Reproducible, untimed offensive drive simulation."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+from nfl_manager.data.play_interfaces import SnapResult, SnapState
+from nfl_manager.data.snap.rules import FOURTH_DOWN
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+INITIAL_STATE = SnapState(
+    down=1,
+    yards_to_go=10,
+    yardline_100=75,
+    quarter=1,
+    seconds_remaining=1800,
+    score_differential=0,
+)
+
+
+class SnapSampler(Protocol):
+    """Fitted sampler used by the drive loop."""
+
+    def sample(self, state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
+        """Sample a play and apply the snap transition rules."""
+
+
+class DriveError(ValueError):
+    """Raised when a drive call sequence or state is invalid."""
+
+
+@dataclass(frozen=True)
+class DrivePlay:
+    """One reproducible play with its pre-snap state and sampled result."""
+
+    index: int
+    state: SnapState
+    call: str
+    seed: int
+    result: SnapResult
+
+
+@dataclass(frozen=True)
+class DriveResult:
+    """A complete or interrupted drive and its recorded play log."""
+
+    seed: int
+    plays: tuple[DrivePlay, ...]
+    final_state: SnapState | None
+    reason: str
+    complete: bool
+    offense_points: int
+    defense_points: int
+
+    @property
+    def net_yards(self) -> int:
+        """Signed yards gained by the offense across recorded plays."""
+        return sum(play.result["outcome"]["yards_gained"] for play in self.plays)
+
+
+class DriveSession:
+    """Stateful drive runner that accepts exactly one call per step."""
+
+    def __init__(self, sampler: SnapSampler, *, seed: int, k: int) -> None:
+        """Create a drive at first and ten on the offense's 25."""
+        self._sampler = sampler
+        self._seed = seed
+        self._k = k
+        self._state: SnapState | None = INITIAL_STATE
+        self._final_state: SnapState | None = None
+        self._plays: list[DrivePlay] = []
+        self._reason = "drive is still in progress"
+        self._complete = False
+        self._offense_points = 0
+        self._defense_points = 0
+
+    @property
+    def state(self) -> SnapState | None:
+        """State awaiting a call, or None after the drive ends."""
+        return self._state
+
+    def step(self, call: str) -> DrivePlay:  # ruff: ignore[too-many-branches] -- applies ordered transition end rules.
+        """Apply one manager call and return its recorded play.
+
+        Returns:
+            The pre-snap state, call, seed, and sampled result.
+
+        Raises:
+            DriveError: The drive has ended or the call is not supported.
+        """
+        if self._state is None:
+            message = "The drive has ended; no more calls are allowed."
+            raise DriveError(message)
+        if call not in {"rush", "dropback"}:
+            message = "Call must be 'rush' or 'dropback'."
+            raise DriveError(message)
+        index = len(self._plays)
+        current_seed = snap_seed(self._seed, index)
+        result = self._sampler.sample(self._state, call=call, seed=current_seed, k=self._k)
+        play = DrivePlay(index=index, state=self._state, call=call, seed=current_seed, result=result)
+        self._plays.append(play)
+        transition = result["transition"]
+        if transition["points"]:
+            if transition["scoring_side"] == "offense":
+                self._offense_points += transition["points"]
+            else:
+                self._defense_points += transition["points"]
+        if transition["terminal"]:
+            self._end("touchdown" if transition["scoring_side"] == "offense" else "safety")
+        elif transition["possession_changed"]:
+            turnover = result["outcome"]["interception"] or result["outcome"]["fumble_lost"]
+            if transition["stopped"] and not turnover:
+                self._end(transition["reason"] or "unsupported possession change", complete=False)
+            else:
+                reason = "turnover" if turnover else "failed fourth down"
+                if not turnover and self._state.down != FOURTH_DOWN:
+                    reason = transition["reason"] or "unsupported possession change"
+                    self._end(reason, complete=False)
+                else:
+                    self._end(reason)
+        elif transition["next_state"] is None:
+            self._end(transition["reason"] or "transition has no continuation state", complete=False)
+        else:
+            self._state = SnapState(**transition["next_state"])
+        return play
+
+    def finish(self, reason: str = "manager quit or input ended") -> DriveResult:
+        """Return a summary, marking an unfinished drive incomplete."""
+        if self._state is not None:
+            self._end(reason, complete=False)
+        return DriveResult(
+            seed=self._seed,
+            plays=tuple(self._plays),
+            final_state=self._final_state,
+            reason=self._reason,
+            complete=self._complete,
+            offense_points=self._offense_points,
+            defense_points=self._defense_points,
+        )
+
+    def _end(self, reason: str, *, complete: bool = True) -> None:
+        self._reason = reason
+        self._complete = complete
+        self._final_state = None if complete else self._state
+        self._state = None
+
+
+def snap_seed(drive_seed: int, index: int) -> int:
+    """Derive a stable independent sampler seed for one drive snap.
+
+    Returns:
+        A nonnegative integer seed for the snap sampler.
+    """
+    digest = hashlib.sha256(f"nfl-manager-drive:{drive_seed}:{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def play_drive(
+    sampler: SnapSampler,
+    *,
+    seed: int,
+    calls: Iterable[str],
+    k: int,
+) -> DriveResult:
+    """Play one untimed drive using one manager call for each snap.
+
+    Calls may be supplied in advance for deterministic replay. The returned
+    session API can be used for interactive play and rejects calls after end.
+
+    Returns:
+        The final drive summary, complete or incomplete.
+    """
+    session = DriveSession(sampler, seed=seed, k=k)
+    call_iterator: Iterator[str] = iter(calls)
+    while session.state is not None:
+        try:
+            session.step(next(call_iterator))
+        except StopIteration:
+            break
+    return session.finish("input ended before the drive finished")

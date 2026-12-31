@@ -6,19 +6,17 @@ converting, losing possession and scoring for each choice. Let a manager
 override the automated call. Defer player ratings and scheme effects until
 the league baseline works. See the [evidence and download](../research/play-outcomes.md).
 
-## Next milestone — play one offensive drive
+## Next milestone — alternate possessions
 
-Use the existing league-average [snap sampler](../app/play-snap.md). Start
-first and ten at the offense's 25. Show down, distance and field position,
-let the manager choose rush or dropback, then show the result and carry
-the new state into the next snap. Go for it on fourth down for this slice.
-Hold clock context fixed and label the drive as untimed.
+Build on the [playable offensive drive](../app/cli.md#play-an-offensive-drive).
+Let the manager call the offense and watch an automated opponent respond.
+Keep a running score and possession log. Define how to start the next
+possession after scores and turnovers with unknown recovery spots before
+connecting drives. Keep the two teams league-average for this milestone.
 
-The drive ends on a touchdown, safety, turnover or failed fourth down.
-Show the play log and final result. The same seed and calls must reproduce
-the drive. Fix illegal states, scoring errors and replay failures immediately.
+### Deferred calibration
 
-Defer calibration work until we can play drives and measure how often
+Defer calibration work until we can measure how often
 these gaps affect decisions or scoring across possessions.
 
 - Track outside-20 touchdown rates by call and distance. The [censored gain model](../research/snap-scoring-comparison.md#right-censored-touchdown-gains)
@@ -147,7 +145,7 @@ only.
 
 ## 5. Advance from snaps to games
 
-First replay known transitions and simulate drives from observed starts.
+Extend the fixed drive opening to observed starts for historical comparisons.
 Then add penalty enforcement, clock stops and runoff, timeouts, end-of-half
 calls, fourth-down decisions, punts, field goals, tries, kickoffs and returns.
 Version rules by season. End tied regulation games as ties and compare
