@@ -6,6 +6,36 @@ converting, losing possession and scoring for each choice. Let a manager
 override the automated call. Defer player ratings and scheme effects until
 the league baseline works. See the [evidence and download](../research/play-outcomes.md).
 
+## Next milestone — play one offensive drive
+
+Use the existing league-average [snap sampler](../app/play-snap.md). Start
+first and ten at the offense's 25. Show down, distance and field position,
+let the manager choose rush or dropback, then show the result and carry
+the new state into the next snap. Go for it on fourth down for this slice.
+Hold clock context fixed and label the drive as untimed.
+
+The drive ends on a touchdown, safety, turnover or failed fourth down.
+Show the play log and final result. The same seed and calls must reproduce
+the drive. Fix illegal states, scoring errors and replay failures immediately.
+
+Defer calibration work until we can play drives and measure how often
+these gaps affect decisions or scoring across possessions.
+
+- Track outside-20 touchdown rates by call and distance. The [censored gain model](../research/snap-scoring-comparison.md#right-censored-touchdown-gains)
+  slightly overpredicts them on average.
+- Check how often the estimated gain tail extends beyond observed support.
+  Check whether simulated continuations preserve realistic combinations
+  of yardage, completions and scoring.
+- Compare drive lengths, turnovers and touchdown rates with historical
+  drives under comparable starting conditions and fourth-down choices.
+
+## Playable milestones after the first drive
+
+1. Alternate possessions against an automated opponent and keep score.
+2. Play regulation with a clock, timeouts, kicking decisions and special teams.
+3. Introduce team and player differences once league-average games work.
+4. Connect games to the schedule, standings and roster decisions for a season.
+
 ## 1. Data audit implemented
 
 `nflmanager data pbp-audit` checks local schemas and game/play keys, counts

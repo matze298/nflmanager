@@ -37,6 +37,7 @@ from nfl_manager.data.play_interfaces import (  # ruff: ignore[unused-import] --
     ValidationFold,
     ValidationScores,
 )
+from nfl_manager.data.snap.kaplan_meier import conditional_continuation, survival_by_threshold
 from nfl_manager.data.snap.rules import FOURTH_DOWN, GOAL_LINE, SAFETY_POINTS, TOUCHDOWN_POINTS
 
 if TYPE_CHECKING:
@@ -65,6 +66,8 @@ class WholePlayOutcomeModel:
     _by_goal_distance: dict[tuple[str, int, int, str], list[PlayRecord]]
     _by_goal_context: dict[tuple[str, int, int, str, str, str], list[PlayRecord]]
     _sorted_gains: dict[tuple[str, object], list[int]]
+    _sorted_turnover_gains: dict[tuple[str, object], list[int]]
+    _km_survival: dict[tuple[str, object], dict[int, float]]
     _config: PlayModelConfig
 
     @property
@@ -78,7 +81,9 @@ class WholePlayOutcomeModel:
         return self._config
 
     @classmethod
-    def fit(cls, records: list[PlayRecord], *, config: PlayModelConfig = DEFAULT_CONFIG) -> WholePlayOutcomeModel:
+    def fit(  # ruff: ignore[too-many-locals] -- build stable pool indexes and optional survival summaries together.
+        cls, records: list[PlayRecord], *, config: PlayModelConfig = DEFAULT_CONFIG
+    ) -> WholePlayOutcomeModel:
         """Index whole-play outcomes by progressively finer pre-snap context.
 
         The shared default selects the current exact-goal-line model version.
@@ -121,6 +126,21 @@ class WholePlayOutcomeModel:
         all_groups.update({("goal_distance", key): value for key, value in by_goal_distance.items()})
         all_groups.update({("goal_context", key): value for key, value in by_goal_context.items()})
         sorted_gains = {key: sorted(record.yards_gained for record in value) for key, value in all_groups.items()}
+        sorted_turnover_gains = {
+            key: sorted(record.yards_gained for record in value if record.interception or record.fumble_lost)
+            for key, value in all_groups.items()
+        }
+        km_survival = (
+            {
+                key: survival_by_threshold(
+                    [record for record in value if not (record.interception or record.fumble_lost)],
+                    GAIN_THRESHOLDS,
+                )
+                for key, value in all_groups.items()
+            }
+            if config.snap_model_version.uses_censored_td_gain
+            else {}
+        )
         return cls(
             by_call,
             by_down,
@@ -132,6 +152,8 @@ class WholePlayOutcomeModel:
             by_goal_distance,
             by_goal_context,
             sorted_gains,
+            sorted_turnover_gains,
+            km_survival,
             config,
         )
 
@@ -193,11 +215,21 @@ class WholePlayOutcomeModel:
         if not call_gains:
             message = f"No historical support for the {call} call."
             raise SnapError(message)
-        cdf = [bisect_right(call_gains, threshold) / len(call_gains) for threshold in GAIN_THRESHOLDS]
+        if self._config.snap_model_version.uses_censored_td_gain and state.yardline_100 > self._config.field_twenty:
+            cdf = self._pool_cdf(groups[-1][1], "call", call, state)
+        else:
+            cdf = [bisect_right(call_gains, threshold) / len(call_gains) for threshold in GAIN_THRESHOLDS]
         if k is None:
             return cdf
         for group_name, group_records in reversed(groups[:-1]):
             if not group_records:
+                continue
+            if self._config.snap_model_version.uses_censored_td_gain and state.yardline_100 > self._config.field_twenty:
+                child_cdf = self._pool_cdf(
+                    group_records, group_name, _group_key(state, call, group_name, self._config), state
+                )
+                n = len(group_records)
+                cdf = [(n * child + k * parent) / (n + k) for child, parent in zip(child_cdf, cdf, strict=True)]
                 continue
             gains = self._sorted_gains[group_name, _group_key(state, call, group_name, self._config)]
             n = len(gains)
@@ -206,6 +238,27 @@ class WholePlayOutcomeModel:
                 for threshold, parent in zip(GAIN_THRESHOLDS, cdf, strict=True)
             ]
         return cdf
+
+    def _pool_cdf(self, records: list[PlayRecord], group_name: str, key: object, state: SnapState) -> list[float]:
+        """Return the physically capped empirical/KM CDF for one outcome pool."""
+        if not records:
+            return [0.0] * len(GAIN_THRESHOLDS)
+        turnovers = self._sorted_turnover_gains[group_name, key]
+        nonturnover_count = len(records) - len(turnovers)
+        survival = self._km_survival[group_name, key]
+        yardline = state.yardline_100
+        lower = yardline - 100
+        result: list[float] = []
+        for threshold in GAIN_THRESHOLDS:
+            turnover_cdf = bisect_right(turnovers, threshold) / len(records)
+            if threshold < lower:
+                nonturnover_cdf = 0.0
+            elif threshold == lower or threshold >= yardline:
+                nonturnover_cdf = nonturnover_count / len(records)
+            else:
+                nonturnover_cdf = nonturnover_count * (1 - survival.get(threshold + 1, 0.0)) / len(records)
+            result.append(turnover_cdf + nonturnover_cdf)
+        return result
 
 
 def _distance_bin(value: int, config: PlayModelConfig = DEFAULT_CONFIG) -> str:
@@ -572,9 +625,21 @@ def _sample_model(model: WholePlayOutcomeModel, state: SnapState, *, call: str, 
     }
     effective_yards_gained = selected.yards_gained
     if not (selected.interception or selected.fumble_lost):
+        if (
+            model.config.snap_model_version.uses_censored_td_gain
+            and state.yardline_100 > model.config.field_twenty
+            and selected.touchdown
+        ):
+            pool_key = _group_key(state, call, selected_level, model.config)
+            effective_yards_gained = conditional_continuation(
+                model._km_survival[selected_level, pool_key],  # ruff: ignore[private-member-access] -- reuse selected pool KM cache.
+                selected.yardline_100,
+                state.yardline_100,
+                rng,
+            )
         effective_yards_gained = max(
             state.yardline_100 - GOAL_LINE,
-            min(state.yardline_100, selected.yards_gained),
+            min(state.yardline_100, effective_yards_gained),
         )
     transition = apply_transition(
         state,
