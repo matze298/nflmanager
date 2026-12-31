@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_interfaces import SnapResult, SnapState
 from nfl_manager.data.snap.rules import FOURTH_DOWN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+
+    from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 INITIAL_STATE = SnapState(
     down=1,
@@ -20,13 +22,6 @@ INITIAL_STATE = SnapState(
     seconds_remaining=1800,
     score_differential=0,
 )
-
-
-class SnapSampler(Protocol):
-    """Fitted sampler used by the drive loop."""
-
-    def sample(self, state: SnapState, *, call: str, seed: int, k: int) -> SnapResult:
-        """Sample a play and apply the snap transition rules."""
 
 
 class DriveError(ValueError):
@@ -65,7 +60,7 @@ class DriveResult:
 class DriveSession:
     """Stateful drive runner that accepts exactly one call per step."""
 
-    def __init__(self, sampler: SnapSampler, *, seed: int, k: int) -> None:
+    def __init__(self, sampler: WholePlayOutcomeModel, *, seed: int, k: int) -> None:
         """Create a drive at first and ten on the offense's 25."""
         self._sampler = sampler
         self._seed = seed
@@ -160,7 +155,7 @@ def snap_seed(drive_seed: int, index: int) -> int:
 
 
 def play_drive(
-    sampler: SnapSampler,
+    sampler: WholePlayOutcomeModel,
     *,
     seed: int,
     calls: Iterable[str],

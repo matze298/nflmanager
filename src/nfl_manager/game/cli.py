@@ -10,37 +10,13 @@ from typing import Annotated
 import typer
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG
-from nfl_manager.data.play_interfaces import SnapError, SnapState
+from nfl_manager.data.play_interfaces import SnapError
 from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
-from nfl_manager.data.snap.rules import GOAL_LINE, TOUCHDOWN_POINTS
+from nfl_manager.data.snap.rules import TOUCHDOWN_POINTS
 from nfl_manager.game.drive import DriveError, DrivePlay, DriveSession
+from nfl_manager.game.labels import down_distance_label, field_position_label
 
 app = typer.Typer(help="Play headless NFL drives", no_args_is_help=True)
-
-
-def _spot_label(yardline_100: int) -> str:
-    """Format offense-relative field position for a prompt.
-
-    Returns:
-        A human-readable field location.
-    """
-    if yardline_100 == DEFAULT_CONFIG.field_midfield:
-        return "midfield"
-    side = "own" if yardline_100 > DEFAULT_CONFIG.field_midfield else "opponent"
-    spot = GOAL_LINE - yardline_100 if side == "own" else yardline_100
-    return f"{side} {spot}"
-
-
-def _distance_label(state: SnapState) -> str:
-    """Format down and distance, including goal-to-go situations.
-
-    Returns:
-        The user-facing down and distance.
-    """
-    ordinal = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}[state.down]
-    if state.yards_to_go >= state.yardline_100:
-        return f"{ordinal} & goal"
-    return f"{ordinal} & {state.yards_to_go}"
 
 
 def _show_play(play: DrivePlay) -> None:
@@ -108,7 +84,10 @@ def drive(  # ruff: ignore[complex-structure] -- terminal setup, input, and summ
         state = session.state
         if state is None:
             break
-        prompt = f"{_distance_label(state)} · {_spot_label(state.yardline_100)} · Rush [r] / Dropback [d] / Quit [q]: "
+        prompt = (
+            f"{down_distance_label(state)} · {field_position_label(state.yardline_100)} · "
+            "Rush [r] / Dropback [d] / Quit [q]: "
+        )
         try:
             answer = input(prompt).strip().lower()
         except EOFError:

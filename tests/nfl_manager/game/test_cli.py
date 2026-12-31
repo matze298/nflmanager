@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from typer.testing import CliRunner
 
 from nfl_manager import cli
-from nfl_manager.data.play_config import DEFAULT_CONFIG
 from nfl_manager.data.play_interfaces import PlayRecord
 from nfl_manager.game import cli as game_cli
 
@@ -88,12 +87,3 @@ def test_drive_cli_quit_returns_incomplete_summary(
     assert result.exit_code == 0, result.output
     assert "Drive incomplete: manager quit or input ended" in result.output
     assert "calls=[]" in result.output
-
-
-def test_spot_label_uses_offense_relative_field_position() -> None:
-    """Prompts distinguish own territory, midfield, and opponent territory."""
-    # GIVEN yardlines on both sides of midfield and at midfield
-    # WHEN prompt spot labels are formatted
-    labels = [game_cli._spot_label(value) for value in (75, DEFAULT_CONFIG.field_midfield, 2)]  # ruff: ignore[private-member-access] -- test both field sides.
-    # THEN each label uses the correct offense-relative distance
-    assert labels == ["own 25", "midfield", "opponent 2"]
