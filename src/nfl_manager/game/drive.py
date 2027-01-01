@@ -1,9 +1,9 @@
-"""Reproducible, untimed offensive drive simulation."""
+"""Reproducible offensive drive simulation."""
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_interfaces import SnapResult, SnapState
@@ -37,6 +37,8 @@ class DrivePlay:
     call: str
     seed: int
     result: SnapResult
+    seconds_remaining_after: int | None = None
+    continuation_state: SnapState | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +145,38 @@ class DriveSession:
             offense_points=self._offense_points,
             defense_points=self._defense_points,
         )
+
+    def set_timed_next_state(self, state: SnapState) -> DrivePlay:
+        """Record the game-adjusted next state without changing the sampled result.
+
+        Returns:
+            The latest play with its game-adjusted continuation state.
+
+        Raises:
+            DriveError: The latest sampled transition has no next state.
+        """
+        if not self._plays or self._plays[-1].result["transition"]["next_state"] is None:
+            message = "No sampled next state is available for a game clock update."
+            raise DriveError(message)
+        if self._state is not None:
+            self._state = state
+        self._plays[-1] = replace(self._plays[-1], continuation_state=state)
+        return self._plays[-1]
+
+    def update_last_play(self, play: DrivePlay) -> None:
+        """Replace the latest log entry with game-level timing metadata.
+
+        Raises:
+            DriveError: The play is not the latest entry.
+        """
+        if not self._plays or self._plays[-1].index != play.index:
+            message = "No matching latest play is available for an update."
+            raise DriveError(message)
+        self._plays[-1] = play
+
+    def end(self, reason: str) -> None:
+        """End a drive because the game clock expired."""
+        self._end(reason)
 
     def _end(self, reason: str, *, complete: bool = True) -> None:
         self._reason = reason

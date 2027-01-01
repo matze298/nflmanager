@@ -15,9 +15,9 @@ from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
 from nfl_manager.data.snap.rules import TOUCHDOWN_POINTS
 from nfl_manager.game.drive import DriveError, DrivePlay
 from nfl_manager.game.labels import down_distance_label, field_position_label
-from nfl_manager.game.matchup import MatchupSession, TrainingCallPolicy
+from nfl_manager.game.matchup import QUARTER_SECONDS, MatchupSession, TrainingCallPolicy, snap_clock_runoff
 
-app = typer.Typer(help="Play an untimed NFL matchup", no_args_is_help=True)
+app = typer.Typer(help="Play a timed first-half NFL matchup", no_args_is_help=True)
 
 
 def _training_data(
@@ -60,7 +60,7 @@ def _training_data(
     return model, policy, cutoff, snapshot_sha256
 
 
-def _show_play(play: DrivePlay) -> None:
+def _show_play(play: DrivePlay, seconds_remaining: int) -> None:
     """Print the sampled gain and salient outcome flags."""
     outcome = play.result["outcome"]
     detail = play.call.capitalize()
@@ -79,18 +79,17 @@ def _show_play(play: DrivePlay) -> None:
     if play.result["transition"]["terminal"]:
         detail += ", " + str(play.result["transition"]["scoring_side"] or "")
         detail += " touchdown" if play.result["transition"]["points"] == TOUCHDOWN_POINTS else " safety"
+    quarter = 1 if seconds_remaining > QUARTER_SECONDS else 2
+    clock = seconds_remaining - QUARTER_SECONDS if quarter == 1 else seconds_remaining
     typer.echo(
         f"Play {play.index + 1}: {down_distance_label(play.state)} · {field_position_label(play.state.yardline_100)} · "
-        f"{detail}, {outcome['yards_gained']:+} yd"
+        f"{detail}, {outcome['yards_gained']:+} yd · Q{quarter} {clock // 60}:{clock % 60:02}"
     )
 
 
 @app.command()
 def matchup(  # ruff: ignore[complex-structure] -- one command owns the interactive terminal lifecycle.
     seed: Annotated[int, typer.Option(help="Explicit seed for reproducible simulation.")],
-    possessions_per_side: Annotated[
-        int, typer.Option("--possessions-per-side", min=1, help="Equal untimed possessions for each offense.")
-    ] = 2,
     source_dir: Annotated[
         Path, typer.Option(help="Directory containing local play_by_play_YEAR.parquet files.")
     ] = Path("data/raw/pbp"),
@@ -103,15 +102,12 @@ def matchup(  # ruff: ignore[complex-structure] -- one command owns the interact
     """
     try:
         model, policy, cutoff, snapshot_sha256 = _training_data(source_dir, training_cutoff)
-        session = MatchupSession(
-            model, policy, seed=seed, k=model.config.outcome_shrinkage_k, possessions_per_side=possessions_per_side
-        )
+        session = MatchupSession(model, policy, seed=seed, k=model.config.outcome_shrinkage_k)
     except (OSError, SnapError, ValueError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
     typer.echo(
-        f"Untimed matchup · seed {seed} · {possessions_per_side} possessions per side · "
-        f"training through {cutoff} · snapshot {snapshot_sha256[:12]}"
+        f"First-half matchup · seed {seed} · 30:00 total · training through {cutoff} · snapshot {snapshot_sha256[:12]}"
     )
     typer.echo(
         "After a score or a turnover without a known spot, the next possession starts at own 25; "
@@ -121,7 +117,9 @@ def matchup(  # ruff: ignore[complex-structure] -- one command owns the interact
     shown_score = session.score
     while session.state is not None:
         state = session.state
+        quarter_clock = state.seconds_remaining - QUARTER_SECONDS if state.quarter == 1 else state.seconds_remaining
         prompt = (
+            f"Q{state.quarter} {quarter_clock // 60}:{quarter_clock % 60:02} · "
             f"Score {session.score[0]}-{session.score[1]} · {down_distance_label(state)} · "
             f"{field_position_label(state.yardline_100)} · Rush [r] / Dropback [d] / Quit [q]: "
         )
@@ -139,12 +137,12 @@ def matchup(  # ruff: ignore[complex-structure] -- one command owns the interact
         except (DriveError, SnapError, ValueError) as error:
             typer.echo(f"Error: {error}", err=True)
             raise typer.Exit(1) from error
-        _show_play(play)
+        _show_play(play, play.seconds_remaining_after or 0)
         for owner, drive_result in session.drives[shown_drives:]:
             if owner == "Opponent":
-                typer.echo("Opponent plays:")
+                typer.echo(f"Opponent plays · Score Manager {session.score[0]} · Opponent {session.score[1]}:")
                 for opponent_play in drive_result.plays:
-                    _show_play(opponent_play)
+                    _show_play(opponent_play, _play_clock_after(opponent_play))
             typer.echo(f"{owner} possession ended: {drive_result.reason}.")
             shown_drives += 1
         if session.score != shown_score:
@@ -157,7 +155,7 @@ def matchup(  # ruff: ignore[complex-structure] -- one command owns the interact
             if result.manager_score == result.opponent_score
             else ("Manager wins" if result.manager_score > result.opponent_score else "Opponent wins")
         )
-        typer.echo(f"Matchup complete: {outcome}. Manager {result.manager_score} · Opponent {result.opponent_score}.")
+        typer.echo(f"Halftime: {outcome}. Manager {result.manager_score} · Opponent {result.opponent_score}.")
     else:
         typer.echo(
             f"Matchup incomplete: {result.reason}. Manager {result.manager_score} · Opponent {result.opponent_score}."
@@ -167,6 +165,18 @@ def matchup(  # ruff: ignore[complex-structure] -- one command owns the interact
     ]
     typer.echo(
         f"Replay: training_cutoff={cutoff}, snapshot_sha256={snapshot_sha256}, "
-        f"model_version={model.model_version}, seed={seed}, "
-        f"possessions_per_side={possessions_per_side}, calls={json.dumps(calls)}"
+        f"model_version={model.model_version}, seed={seed}, calls={json.dumps(calls)}"
     )
+
+
+def _play_clock_after(play: DrivePlay) -> int:
+    """Return the exact post-snap matchup clock for a recorded play."""
+    if play.seconds_remaining_after is not None:
+        return play.seconds_remaining_after
+    next_state = play.result["transition"]["next_state"]
+    if next_state is not None:
+        return next_state["seconds_remaining"]
+    remaining = max(0, play.state.seconds_remaining - snap_clock_runoff(play.call, play.result))
+    if play.state.seconds_remaining > QUARTER_SECONDS and remaining < QUARTER_SECONDS:
+        return QUARTER_SECONDS
+    return remaining

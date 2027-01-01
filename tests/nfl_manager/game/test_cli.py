@@ -54,14 +54,14 @@ def test_matchup_cli_reprompts_invalid_input_and_reports_replay_identity(
     # WHEN invalid input is followed by a rush call
     result = CliRunner().invoke(
         cli.app,
-        ["play", "matchup", "--seed", "42", "--possessions-per-side", "1", "--source-dir", str(source_dir)],
+        ["play", "matchup", "--seed", "42", "--source-dir", str(source_dir)],
         input="x\nr\n",
     )
     # THEN the command prompts again and records the touchdown and replay metadata
     assert result.exit_code == 0, result.output
     assert "1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]" in result.output
     assert "Choose r, d, or q." in result.output
-    assert "Matchup complete:" in result.output
+    assert "Matchup incomplete:" in result.output
     assert "training_cutoff=1999" in result.output
     assert "model_version=whole-play-hierarchical-v3-censored-td-gain" in result.output
     assert '"calls": ["rush"]' in result.output
@@ -127,12 +127,11 @@ def test_matchup_cli_runs_opponent_and_reports_tie(
     # WHEN one manager call completes a one-possession-per-side matchup
     result = CliRunner().invoke(
         cli.app,
-        ["play", "matchup", "--seed", "42", "--possessions-per-side", "1", "--source-dir", str(source_dir)],
+        ["play", "matchup", "--seed", "42", "--source-dir", str(source_dir)],
         input="r\n",
     )
     # THEN the opponent's play, tied result, and replay identity are displayed
     assert result.exit_code == 0, result.output
-    assert "Opponent plays:" in result.output
-    assert "Matchup complete: Tie." in result.output
-    assert "possessions_per_side=1" in result.output
+    assert "Opponent plays · Score Manager" in result.output
+    assert "Matchup incomplete:" in result.output
     assert '"owner": "Opponent"' in result.output
