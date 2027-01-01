@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from nfl_manager.data.play_interfaces import Outcome, SnapResult, SnapState, StateRecord
-from nfl_manager.data.snap.rules import TOUCHDOWN_POINTS
 from nfl_manager.game.drive import INITIAL_STATE, DriveError, DriveSession, play_drive, snap_seed
+from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
+from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
 INITIAL_GAIN_TOTAL = 10
-TEST_SHRINKAGE = 200
 
 
 def _result(  # ruff: ignore[too-many-parameters] -- compact fixture builder exposes transition fields.
@@ -78,7 +77,7 @@ def test_drive_carries_conversion_and_ends_on_failed_fourth_down() -> None:
             _result(gain=3, possession_changed=True, next_state=SnapState(1, 7, 35, 1, 1800, 0)),
         ]
     )
-    session = DriveSession(sampler, seed=42, k=TEST_SHRINKAGE)
+    session = DriveSession(sampler, seed=42)
     # WHEN calls are applied one at a time
     first = session.step("rush")
     second = session.step("dropback")
@@ -125,7 +124,7 @@ def test_drive_terminal_and_unsupported_transitions(
 ) -> None:
     """Scoring and unsupported transitions produce the appropriate summary."""
     # GIVEN one terminal or unsupported play result
-    session = DriveSession(fixed_sampler([result]), seed=10, k=TEST_SHRINKAGE)
+    session = DriveSession(fixed_sampler([result]), seed=10)
     # WHEN the first call is sampled
     session.step("rush")
     summary = session.finish()
@@ -143,8 +142,8 @@ def test_play_drive_replays_identical_seeded_calls() -> None:
     first_sampler = fixed_sampler(results)
     second_sampler = fixed_sampler(results)
     # WHEN the same incomplete call sequence is replayed
-    first = play_drive(first_sampler, seed=5, calls=["rush"], k=TEST_SHRINKAGE)
-    second = play_drive(second_sampler, seed=5, calls=["rush"], k=TEST_SHRINKAGE)
+    first = play_drive(first_sampler, seed=5, calls=["rush"])
+    second = play_drive(second_sampler, seed=5, calls=["rush"])
     # THEN state, call, seed and result are identical
     assert first == second
     assert first.complete is False

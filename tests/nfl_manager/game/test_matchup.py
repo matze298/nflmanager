@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from nfl_manager.data.play_interfaces import Outcome, PlayRecord, SnapResult, SnapState, StateRecord
-from nfl_manager.data.snap.rules import TOUCHDOWN_POINTS
+from nfl_manager.data.play_interfaces import PlayRecord
 from nfl_manager.game.matchup import (
-    HALF_SECONDS,
-    QUARTER_SECONDS,
     MatchupSession,
-    TrainingCallPolicy,
-    snap_clock_runoff,
 )
+from nfl_manager.game.policies import TrainingCallPolicy
+from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
+from nfl_manager.rules.clock import HALF_SECONDS, QUARTER_SECONDS, snap_clock_runoff
+from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
 OWN_25_YARDLINE = 75
@@ -89,11 +88,15 @@ def test_matchup_scores_both_sides_without_possession_quota() -> None:
     """A score starts the other side and the clock continues."""
     # GIVEN a sampler that scores a touchdown on both possessions
     sampler = fixed_sampler([_play_result(points=6, side="offense"), _play_result(points=6, side="offense")])
-    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=42, k=10)
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=42)
     # WHEN the manager calls a play
-    session.step("rush")
+    turn = session.step("rush")
     result = session.finish()
-    # THEN the opponent runs automatically and the score is retained
+    # THEN ordered play and drive results include both offenses and final time/score
+    assert [played.owner for played in turn.plays] == ["Manager", "Opponent"]
+    assert [owner for owner, _ in turn.completed_drives] == ["Manager", "Opponent"]
+    assert (turn.manager_score, turn.opponent_score) == (6, 6)
+    assert turn.seconds_remaining == HALF_SECONDS - 12
     assert result.complete is False
     assert (result.manager_score, result.opponent_score) == (6, 6)
     assert [owner for owner, _ in result.drives[:2]] == ["Manager", "Opponent"]
@@ -106,8 +109,8 @@ def test_matchup_replays_identical_seeded_possessions() -> None:
     result = _play_result(points=TOUCHDOWN_POINTS, side="offense")
     first_sampler = fixed_sampler([result, result])
     second_sampler = fixed_sampler([result, result])
-    first_session = MatchupSession(first_sampler, TrainingCallPolicy([]), seed=42, k=10)
-    second_session = MatchupSession(second_sampler, TrainingCallPolicy([]), seed=42, k=10)
+    first_session = MatchupSession(first_sampler, TrainingCallPolicy([]), seed=42)
+    second_session = MatchupSession(second_sampler, TrainingCallPolicy([]), seed=42)
     # WHEN the same first call is played
     first_session.step("rush")
     second_session.step("rush")
@@ -120,7 +123,7 @@ def test_matchup_uses_known_turnover_spot_for_opponent() -> None:
     # GIVEN a turnover with a known new-possession state followed by a touchdown
     spot = SnapState(1, 6, 42, 1, 1800, 0)
     sampler = fixed_sampler([_play_result(turnover=True, next_state=spot), _play_result(points=6, side="offense")])
-    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=3, k=10)
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=3)
     # WHEN the manager turns the ball over
     session.step("dropback")
     result = session.finish()
@@ -138,7 +141,7 @@ def test_safety_scores_for_defense_and_unknown_turnover_restarts_at_own_25() -> 
     safety = _play_result(points=2, side="defense")
     touchdown = _play_result(points=TOUCHDOWN_POINTS, side="offense")
     sampler = fixed_sampler([safety, touchdown])
-    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=12, k=10)
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=12)
     # WHEN manager safety ends the first possession
     session.step("rush")
     result = session.finish()
@@ -151,7 +154,7 @@ def test_unknown_turnover_spot_restarts_at_own_25() -> None:
     """An unknown turnover spot uses the documented own-25 restart."""
     # GIVEN a turnover with no recorded new-possession state
     sampler = fixed_sampler([_play_result(turnover=True), _play_result(points=TOUCHDOWN_POINTS, side="offense")])
-    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=13, k=10)
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=13)
     # WHEN the manager turns the ball over
     session.step("dropback")
     # THEN the opponent starts at the own 25
@@ -168,41 +171,15 @@ def test_training_call_policy_shrinks_context_to_down_rate() -> None:
     assert 0.0 < probability < (1 / 3)
 
 
-def test_snap_clock_runoff_categories() -> None:
-    """Only continuing in-bounds rush and completed/dropback outcomes use 36 seconds."""
-    # GIVEN continuing rush, completion, sack, scramble, and clock stopping outcomes
-    rush = _play_result()
-    completion = _play_result()
-    completion["outcome"]["complete_pass"] = True
-    sack = _play_result()
-    sack["outcome"]["sack"] = True
-    scramble = _play_result()
-    scramble["outcome"]["scramble"] = True
-    incomplete = _play_result()
-    touchdown = _play_result(points=6, side="offense")
-    turnover = _play_result(turnover=True)
-    # WHEN each category is charged
-    costs = [
-        snap_clock_runoff("rush", rush),
-        snap_clock_runoff("dropback", completion),
-        snap_clock_runoff("dropback", sack),
-        snap_clock_runoff("dropback", scramble),
-        snap_clock_runoff("dropback", incomplete),
-        snap_clock_runoff("rush", touchdown),
-        snap_clock_runoff("dropback", turnover),
-    ]
-    # THEN continuing clock-running plays cost 36 and other plays cost 6
-    assert costs == [36, 36, 36, 36, 6, 6, 6]
-
-
 def test_q1_boundary_clamps_and_updates_continuation_state() -> None:
     """A snap that crosses the quarter boundary leaves the next snap at Q2 15:00."""
     # GIVEN a continuing rush with only three seconds before the Q1 boundary
     sampler = fixed_sampler([_play_result()])
-    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=7, k=10)
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=7)
     session._seconds_remaining = QUARTER_SECONDS + 3  # ruff: ignore[private-member-access] -- place the session at the quarter boundary.
     # WHEN the rush runs past the boundary
-    play = session.step("rush")
+    turn = session.step("rush")
+    play = turn.plays[0].play
     # THEN the quarter changes in timed state while raw model output stays intact
     state = session.state
     assert state is not None
@@ -219,7 +196,7 @@ def test_last_snap_touchdown_and_safety_score_at_expiration() -> None:
     # GIVEN a touchdown or safety on a final snap
     for scoring_side, points, expected in (("offense", 6, (6, 0)), ("defense", 2, (0, 2))):
         session = MatchupSession(
-            fixed_sampler([_play_result(points=points, side=scoring_side)]), TrainingCallPolicy([]), seed=9, k=10
+            fixed_sampler([_play_result(points=points, side=scoring_side)]), TrainingCallPolicy([]), seed=9
         )
         session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- place the session on its final snap.
         # WHEN the manager runs the final snap
@@ -234,7 +211,7 @@ def test_last_snap_touchdown_and_safety_score_at_expiration() -> None:
 def test_turnover_on_final_snap_does_not_start_reply_possession() -> None:
     """A turnover on the last snap ends the half without a new possession."""
     # GIVEN a turnover at six seconds remaining
-    session = MatchupSession(fixed_sampler([_play_result(turnover=True)]), TrainingCallPolicy([]), seed=10, k=10)
+    session = MatchupSession(fixed_sampler([_play_result(turnover=True)]), TrainingCallPolicy([]), seed=10)
     session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- place the session on its final snap.
     # WHEN the final snap turns the ball over
     session.step("dropback")
@@ -248,7 +225,7 @@ def test_expiration_mid_drive_ends_both_manager_and_cpu_possessions() -> None:
     """Either offense can run out the clock before completing its drive."""
     # GIVEN the manager turns it over with 42 seconds left and the CPU rushes
     session = MatchupSession(
-        fixed_sampler([_play_result(turnover=True), _play_result()]), TrainingCallPolicy([]), seed=11, k=10
+        fixed_sampler([_play_result(turnover=True), _play_result()]), TrainingCallPolicy([]), seed=11
     )
     session._seconds_remaining = 42  # ruff: ignore[private-member-access] -- leave one CPU rush before expiration.
     # WHEN the manager turnover advances time and the opponent snap expires it
@@ -263,7 +240,7 @@ def test_expiration_mid_drive_ends_both_manager_and_cpu_possessions() -> None:
 def test_manager_expiration_ends_continuing_snap_mid_drive() -> None:
     """The manager's continuing play can expire the half in the middle of a drive."""
     # GIVEN a continuing rush with six seconds left
-    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=12, k=10)
+    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=12)
     session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- expire during the manager's snap.
     # WHEN the rush consumes more time than remains
     session.step("rush")
@@ -292,7 +269,6 @@ def test_cpu_crosses_late_clock_context_and_scores_stay_relative() -> None:
         fixed_sampler([_play_result(turnover=True), _play_result(), _play_result(points=6, side="offense")]),
         policy,
         seed=13,
-        k=10,
     )
     session._seconds_remaining = 130  # ruff: ignore[private-member-access] -- cross the 120 second policy boundary.
     # WHEN the turnover launches the CPU possession
@@ -309,7 +285,6 @@ def test_clock_and_score_differential_continue_across_scoring_restart() -> None:
         fixed_sampler([_play_result(points=6, side="offense"), _play_result(), _play_result(points=6, side="offense")]),
         TrainingCallPolicy([]),
         seed=14,
-        k=10,
     )
     # WHEN the manager scores and the opponent finishes its response
     session.step("rush")

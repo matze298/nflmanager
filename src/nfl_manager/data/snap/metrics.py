@@ -6,11 +6,12 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from nfl_manager.data.play_interfaces import FootballMetrics, PlayRecord, SnapState
 from nfl_manager.data.snap.kaplan_meier import survival_by_threshold
 from nfl_manager.data.snap.model import GAIN_THRESHOLDS
+from nfl_manager.interfaces.play import SnapState
 
 if TYPE_CHECKING:
+    from nfl_manager.data.play_interfaces import FootballMetrics, PlayRecord
     from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 EXPLOSIVE_YARDS = 20

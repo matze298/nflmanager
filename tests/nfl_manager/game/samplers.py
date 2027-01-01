@@ -3,23 +3,31 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import create_autospec
-
-from nfl_manager.data.snap.model import WholePlayOutcomeModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from nfl_manager.data.play_interfaces import SnapResult
+    from nfl_manager.game.interfaces import OutcomeSampler
+    from nfl_manager.interfaces.play import SnapResult, SnapState
 
 
-def fixed_sampler(results: Sequence[SnapResult]) -> WholePlayOutcomeModel:
-    """Create a model-shaped sampler with fixed transitions.
+class FixedSampler:
+    """Yield fixed transitions through the game sampler contract."""
+
+    def __init__(self, results: Sequence[SnapResult]) -> None:
+        """Store the transitions in call order."""
+        self._results = iter(results)
+
+    def sample(self, state: SnapState, *, call: str, seed: int) -> SnapResult:
+        """Return the next fixed transition."""
+        del state, call, seed
+        return next(self._results)
+
+
+def fixed_sampler(results: Sequence[SnapResult]) -> OutcomeSampler:
+    """Create a sampler that yields the supplied transitions in order.
 
     Returns:
-        An autospecced sampler that yields the supplied transitions.
+        A sampler implementation for game tests.
     """
-    sampler = create_autospec(WholePlayOutcomeModel, instance=True, spec_set=True)
-    sampler.sample.side_effect = results
-    assert isinstance(sampler, WholePlayOutcomeModel)
-    return sampler
+    return FixedSampler(results)

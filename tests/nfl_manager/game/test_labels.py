@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from nfl_manager.data.play_interfaces import SnapState
 from nfl_manager.game.labels import down_distance_label, field_position_label
+from nfl_manager.interfaces.play import SnapState
 
 
 @pytest.mark.parametrize(
