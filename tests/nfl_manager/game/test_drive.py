@@ -6,7 +6,13 @@ import pytest
 
 from nfl_manager.game.drive import INITIAL_STATE, DriveError, DriveSession, play_drive, snap_seed
 from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
-from nfl_manager.rules.kicking import PUNT_NET_YARDS, TOUCHBACK_YARDLINE_100
+from nfl_manager.rules.kicking import (
+    FIELD_GOAL_MADE_RECEIVING_YARDLINE_100,
+    FIELD_GOAL_SHORT_MAX_YARDS,
+    PUNT_NET_YARDS,
+    TOUCHBACK_YARDLINE_100,
+    field_goal_is_made,
+)
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
@@ -181,3 +187,46 @@ def test_punt_before_fourth_down_is_rejected_without_using_a_snap() -> None:
         session.punt()
     assert session.play_count == 0
     assert session.state == INITIAL_STATE
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_spot", "expected_points"),
+    [("made", FIELD_GOAL_MADE_RECEIVING_YARDLINE_100, 3), ("missed", 70, 0)],
+)
+def test_field_goal_records_seeded_result_without_sampling_or_net_yards(
+    outcome: str, expected_spot: int, expected_points: int
+) -> None:
+    """A field goal is an explicit kicking event, separate from scrimmage data."""
+    # GIVEN a fourth-down 40-yard attempt with a seed for the requested result
+    made = outcome == "made"
+    drive_seed = next(
+        candidate
+        for candidate in range(1000)
+        if field_goal_is_made(snap_seed(candidate, 0), FIELD_GOAL_SHORT_MAX_YARDS + 1) is made
+    )
+    state = SnapState(4, 5, 23, 4, 600, 0)
+    session = DriveSession(fixed_sampler([]), seed=drive_seed, initial_state=state)
+    # WHEN the offense attempts the field goal
+    attempt = session.field_goal()
+    result = session.finish()
+    # THEN the seeded outcome records points and receiving spot without a sampled play
+    assert attempt.made is made
+    assert attempt.attempt_distance_yards == FIELD_GOAL_SHORT_MAX_YARDS + 1
+    assert attempt.seed == snap_seed(drive_seed, 0)
+    assert attempt.receiving_yardline_100 == expected_spot
+    assert result.offense_points == expected_points
+    assert result.field_goal == attempt
+    assert result.plays == ()
+    assert result.net_yards == 0
+
+
+def test_unavailable_field_goal_is_rejected_without_consuming_a_seed() -> None:
+    """An early or over-60-yard attempt leaves the drive untouched."""
+    # GIVEN a first-down state with more than six seconds and a 61-yard attempt
+    session = DriveSession(fixed_sampler([]), seed=19, initial_state=SnapState(1, 10, 44, 2, 20, 0))
+    # WHEN a field goal is requested
+    # THEN it is rejected before sampling or recording an event
+    with pytest.raises(DriveError, match="unavailable"):
+        session.field_goal()
+    assert session.play_count == 0
+    assert session.state == SnapState(1, 10, 44, 2, 20, 0)

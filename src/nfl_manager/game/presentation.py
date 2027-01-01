@@ -6,11 +6,12 @@ from typing import TYPE_CHECKING
 
 from nfl_manager.game.labels import down_distance_label, field_position_label
 from nfl_manager.rules.clock import QUARTER_SECONDS, TIMEOUTS_PER_HALF
+from nfl_manager.rules.kicking import field_goal_distance_yards, field_goal_is_available
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
-    from nfl_manager.game.drive import DrivePlay, PuntResult
+    from nfl_manager.game.drive import DrivePlay, FieldGoalResult, PuntResult
     from nfl_manager.game.matchup import MatchupResult
     from nfl_manager.game.setup import MatchupSetup
     from nfl_manager.interfaces.play import SnapState
@@ -43,6 +44,8 @@ def format_prompt(
     calls = "Rush [r] / Dropback [d]"
     if state.down == FOURTH_DOWN:
         calls += " / Punt [p]"
+    if field_goal_is_available(state.yardline_100, state.down, state.seconds_remaining):
+        calls += f" / Field goal [f] ({field_goal_distance_yards(state.yardline_100)} yd)"
     return (
         f"Q{state.quarter} {quarter_clock // 60}:{quarter_clock % 60:02} · Score {score[0]}-{score[1]} · "
         f"Timeouts {manager_timeouts}-{opponent_timeouts} · "
@@ -159,3 +162,14 @@ def format_punt(owner: str, punt: PuntResult) -> str:
     spot = field_position_label(punt.receiving_yardline_100)
     touchback = "; touchback" if punt.touchback else ""
     return f"{owner} punts {punt.net_yards} net yards{touchback}. Receiver starts {spot}."
+
+
+def format_field_goal(owner: str, field_goal: FieldGoalResult) -> str:
+    """Format a provisional field-goal result and receiving spot.
+
+    Returns:
+        A concise result line.
+    """
+    outcome = "good" if field_goal.made else "missed"
+    spot = field_position_label(field_goal.receiving_yardline_100)
+    return f"{owner} field goal from {field_goal.attempt_distance_yards} yards: {outcome}. Receiver starts {spot}."

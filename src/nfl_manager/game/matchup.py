@@ -6,8 +6,8 @@ import random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession, PuntResult
-from nfl_manager.game.policies import opponent_should_punt
+from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession, FieldGoalResult, PuntResult
+from nfl_manager.game.policies import opponent_should_attempt_field_goal, opponent_should_punt
 from nfl_manager.interfaces.play import SnapResult, SnapState
 from nfl_manager.rules.clock import (
     BETWEEN_PLAY_SECONDS,
@@ -70,10 +70,20 @@ class PlayedPunt:
 
 
 @dataclass(frozen=True)
+class PlayedFieldGoal:
+    """One field-goal attempt in the order it occurred during a manager turn."""
+
+    owner: str
+    field_goal: FieldGoalResult
+    seconds_remaining_after: int
+    warning_after: bool = False
+
+
+@dataclass(frozen=True)
 class MatchupTurn:
     """Ordered work and score/clock snapshot produced by one manager decision."""
 
-    events: tuple[PlayedSnap | PlayedPunt, ...]
+    events: tuple[PlayedSnap | PlayedPunt | PlayedFieldGoal, ...]
     completed_drives: tuple[tuple[str, DriveResult], ...]
     manager_score: int
     opponent_score: int
@@ -152,7 +162,7 @@ class MatchupSession:
             Ordered sampled plays and the final score/clock snapshot for this turn.
 
         Raises:
-            ValueError: No call is available, or punt is used before fourth down.
+            ValueError: No manager call is available or a kick is unavailable.
         """
         if self._owner != "Manager" or self._session is None or self._session.state is None:
             message = "No manager call is currently available."
@@ -165,8 +175,14 @@ class MatchupSession:
                 message = "A punt is only allowed on fourth down."
                 raise ValueError(message)
             punt = self._session.punt()
-            warning = self._advance_punt_clock()
-            played: list[PlayedSnap | PlayedPunt] = [PlayedPunt(owner, punt, self._seconds_remaining, warning)]
+            warning = self._advance_kick_clock()
+            played: list[PlayedSnap | PlayedPunt | PlayedFieldGoal] = [
+                PlayedPunt(owner, punt, self._seconds_remaining, warning)
+            ]
+        elif call == "field_goal":
+            field_goal = self._session.field_goal()
+            warning = self._advance_kick_clock()
+            played = [PlayedFieldGoal(owner, field_goal, self._seconds_remaining, warning)]
         else:
             play, warning, timeout_used = self._advance_clock(
                 self._session.step(call), timeout_after_play=timeout_after_play
@@ -239,6 +255,15 @@ class MatchupSession:
                 seconds_remaining=self._seconds_remaining,
                 score_differential=0,
             )
+        elif result.field_goal is not None:
+            known_state = SnapState(
+                down=1,
+                yards_to_go=10,
+                yardline_100=result.field_goal.receiving_yardline_100,
+                quarter=result.field_goal.state.quarter,
+                seconds_remaining=self._seconds_remaining,
+                score_differential=0,
+            )
         elif result.plays and result.plays[-1].result["transition"]["possession_changed"]:
             last_play = result.plays[-1]
             record = last_play.result["transition"]["next_state"]
@@ -272,14 +297,19 @@ class MatchupSession:
         self._owner = "Opponent"
         self._session = self._new_drive()
 
-    def _run_opponent(self, played: list[PlayedSnap | PlayedPunt]) -> tuple[int, int] | None:
+    def _run_opponent(self, played: list[PlayedSnap | PlayedPunt | PlayedFieldGoal]) -> tuple[int, int] | None:
         halftime_score = None
         while self._owner == "Opponent" and self._session is not None:
             while self._session is not None and self._session.state is not None:
                 state = self._session.state
+                if opponent_should_attempt_field_goal(state):
+                    field_goal = self._session.field_goal()
+                    warning = self._advance_kick_clock()
+                    played.append(PlayedFieldGoal(self._owner, field_goal, self._seconds_remaining, warning))
+                    break
                 if opponent_should_punt(state):
                     punt = self._session.punt()
-                    warning = self._advance_punt_clock()
+                    warning = self._advance_kick_clock()
                     played.append(PlayedPunt(self._owner, punt, self._seconds_remaining, warning))
                     break
                 probability = self._policy.dropback_probability(state)
@@ -300,8 +330,8 @@ class MatchupSession:
             return halftime_score
         return halftime_score
 
-    def _advance_punt_clock(self) -> bool:
-        """Apply punt clock cost.
+    def _advance_kick_clock(self) -> bool:
+        """Apply kick clock cost.
 
         Returns:
             Whether the punt triggers the two-minute warning.

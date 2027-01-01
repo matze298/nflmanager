@@ -8,7 +8,18 @@ from typing import TYPE_CHECKING
 
 from nfl_manager.interfaces.play import SnapState
 from nfl_manager.rules.clock import HALF_SECONDS
-from nfl_manager.rules.kicking import PUNT_NET_YARDS, punt_is_touchback, receiving_yardline_100
+from nfl_manager.rules.kicking import (
+    FIELD_GOAL_MADE_RECEIVING_YARDLINE_100,
+    FIELD_GOAL_POINTS,
+    PUNT_NET_YARDS,
+    field_goal_distance_yards,
+    field_goal_is_available,
+    field_goal_is_made,
+    field_goal_make_probability,
+    missed_field_goal_receiving_yardline_100,
+    punt_is_touchback,
+    receiving_yardline_100,
+)
 from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
@@ -59,6 +70,18 @@ class PuntResult:
 
 
 @dataclass(frozen=True)
+class FieldGoalResult:
+    """One provisional field-goal attempt and its receiving spot."""
+
+    state: SnapState
+    attempt_distance_yards: int
+    make_probability: float
+    made: bool
+    seed: int
+    receiving_yardline_100: int
+
+
+@dataclass(frozen=True)
 class DriveResult:
     """A complete or interrupted drive and its recorded play log."""
 
@@ -70,6 +93,7 @@ class DriveResult:
     offense_points: int
     defense_points: int
     punt: PuntResult | None = None
+    field_goal: FieldGoalResult | None = None
 
     @property
     def net_yards(self) -> int:
@@ -92,6 +116,7 @@ class DriveSession:
         self._offense_points = 0
         self._defense_points = 0
         self._punt: PuntResult | None = None
+        self._field_goal: FieldGoalResult | None = None
 
     @property
     def state(self) -> SnapState | None:
@@ -161,6 +186,7 @@ class DriveSession:
             offense_points=self._offense_points,
             defense_points=self._defense_points,
             punt=self._punt,
+            field_goal=self._field_goal,
         )
 
     def punt(self) -> PuntResult:
@@ -185,6 +211,38 @@ class DriveSession:
         )
         self._end("punt")
         return self._punt
+
+    def field_goal(self) -> FieldGoalResult:
+        """Attempt a field goal when the provisional distance and down allow it.
+
+        Returns:
+            The seeded attempt result and receiving spot.
+
+        Raises:
+            DriveError: The drive ended or this state cannot attempt a field goal.
+        """
+        state = self._state
+        if state is None:
+            message = "The drive has ended; no field goal is allowed."
+            raise DriveError(message)
+        if not field_goal_is_available(state.yardline_100, state.down, state.seconds_remaining):
+            message = "A field goal is unavailable from this down, clock, or distance."
+            raise DriveError(message)
+        index = len(self._plays)
+        distance = field_goal_distance_yards(state.yardline_100)
+        probability = field_goal_make_probability(distance)
+        seed = snap_seed(self._seed, index)
+        made = field_goal_is_made(seed, distance)
+        receiving_spot = (
+            FIELD_GOAL_MADE_RECEIVING_YARDLINE_100
+            if made
+            else missed_field_goal_receiving_yardline_100(state.yardline_100)
+        )
+        self._field_goal = FieldGoalResult(state, distance, probability, made, seed, receiving_spot)
+        if made:
+            self._offense_points += FIELD_GOAL_POINTS
+        self._end("field goal made" if made else "field goal missed")
+        return self._field_goal
 
     def set_timed_next_state(self, state: SnapState) -> DrivePlay:
         """Record the game-adjusted next state without changing the sampled result.

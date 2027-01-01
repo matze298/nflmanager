@@ -7,10 +7,14 @@ from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG
 from nfl_manager.rules.clock import REGULATION_QUARTERS, TWO_MINUTE_WARNING_SECONDS
-from nfl_manager.rules.kicking import MIDFIELD_YARDLINE_100
+from nfl_manager.rules.kicking import (
+    MIDFIELD_YARDLINE_100,
+    field_goal_is_available,
+)
 from nfl_manager.rules.transition import FOURTH_DOWN
 
 OPPONENT_PUNT_MIN_YARDS_TO_GO = 2
+OPPONENT_FIELD_GOAL_LATE_DEFICIT_POINTS = 3
 
 if TYPE_CHECKING:
     from nfl_manager.data.play_interfaces import PlayRecord
@@ -77,4 +81,19 @@ def opponent_should_punt(state: SnapState) -> bool:
             and state.seconds_remaining <= TWO_MINUTE_WARNING_SECONDS
             and state.score_differential < 0
         )
+    )
+
+
+def opponent_should_attempt_field_goal(state: SnapState) -> bool:
+    """Use a field goal when eligible, except for a large late Q4 deficit.
+
+    Returns:
+        Whether the opponent should attempt a field goal.
+    """
+    if not field_goal_is_available(state.yardline_100, state.down, state.seconds_remaining):
+        return False
+    return not (
+        state.quarter == REGULATION_QUARTERS
+        and state.seconds_remaining <= TWO_MINUTE_WARNING_SECONDS
+        and state.score_differential < -OPPONENT_FIELD_GOAL_LATE_DEFICIT_POINTS
     )
