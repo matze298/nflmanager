@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from nfl_manager.data.play_interfaces import PlayRecord
+from nfl_manager.game.console import run_matchup_terminal
 from nfl_manager.game.matchup import (
     MatchupSession,
 )
 from nfl_manager.game.policies import TrainingCallPolicy
+from nfl_manager.game.presentation import format_matchup_result
+from nfl_manager.game.setup import MatchupSetup
 from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
-from nfl_manager.rules.clock import HALF_SECONDS, QUARTER_SECONDS, snap_clock_runoff
+from nfl_manager.rules.clock import (
+    HALF_SECONDS,
+    QUARTER_SECONDS,
+    REGULATION_QUARTERS,
+    SECOND_HALF_OPENING_QUARTER,
+    snap_clock_runoff,
+)
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
@@ -191,14 +200,135 @@ def test_q1_boundary_clamps_and_updates_continuation_state() -> None:
     assert play.continuation_state.seconds_remaining == QUARTER_SECONDS
 
 
-def test_last_snap_touchdown_and_safety_score_at_expiration() -> None:
-    """Terminal scoring on the final six seconds counts before halftime ends."""
-    # GIVEN a touchdown or safety on a final snap
+def test_q3_boundary_clamps_and_updates_continuation_state() -> None:
+    """The second-half clock changes from Q3 to Q4 at 15:00."""
+    # GIVEN a continuing rush with three seconds before the Q3 boundary
+    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=8)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
+    session._seconds_remaining = QUARTER_SECONDS + 3  # ruff: ignore[private-member-access] -- test Q3 runoff.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q3 state.
+    # WHEN the rush runs past the quarter boundary
+    turn = session.step("rush")
+    # THEN Q4 starts at 15:00 without resetting the second-half clock
+    assert turn.plays[0].play.state.quarter == SECOND_HALF_OPENING_QUARTER
+    assert session.state is not None
+    assert (session.state.quarter, session.state.seconds_remaining) == (4, QUARTER_SECONDS)
+
+
+def test_halftime_opens_q3_for_opponent_and_uses_actual_owner_for_margin() -> None:
+    """The Q3 kickoff abstraction may give the opponent consecutive possessions."""
+    # GIVEN a manager turnover, an opponent rush to halftime, and a Q3 opponent touchdown
+    session = MatchupSession(
+        fixed_sampler(
+            [
+                _play_result(turnover=True),
+                _play_result(),
+                _play_result(points=TOUCHDOWN_POINTS, side="offense"),
+            ]
+        ),
+        TrainingCallPolicy([]),
+        seed=15,
+    )
+    session._seconds_remaining = 42  # ruff: ignore[private-member-access] -- leave one opponent snap before halftime.
+    # WHEN the manager turns it over and the opponent plays through halftime
+    turn = session.step("dropback")
+    # THEN Q3 starts on the opponent's own 25, even after its Q2 possession
+    assert [played.owner for played in turn.plays] == ["Manager", "Opponent", "Opponent"]
+    assert turn.halftime_score == (0, 0)
+    assert [owner for owner, _ in turn.completed_drives] == ["Manager", "Opponent", "Opponent"]
+    q3_opening = turn.plays[2].play.state
+    assert (q3_opening.quarter, q3_opening.seconds_remaining, q3_opening.yardline_100) == (
+        SECOND_HALF_OPENING_QUARTER,
+        HALF_SECONDS,
+        OWN_25_YARDLINE,
+    )
+    assert session.state is not None
+    assert session.state.score_differential == -TOUCHDOWN_POINTS
+
+
+def test_console_reports_halftime_in_order_for_both_expiration_paths() -> None:
+    """The console emits halftime before Q3 whether a Q2 manager or opponent snap expires."""
+    # GIVEN a Q2 manager expiration and an opponent expiration after a manager turnover
+    cases = (
+        (6, [_play_result(), _play_result(points=TOUCHDOWN_POINTS, side="offense")]),
+        (42, [_play_result(turnover=True), _play_result(), _play_result(points=TOUCHDOWN_POINTS, side="offense")]),
+    )
+    for seconds_remaining, outcomes in cases:
+        sampler = fixed_sampler(outcomes)
+        policy = TrainingCallPolicy([])
+        session = MatchupSession(sampler, policy, seed=18)
+        session._seconds_remaining = seconds_remaining  # ruff: ignore[private-member-access] -- position Q2 expiration.
+        session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q2 state.
+        setup = MatchupSetup(sampler, policy, 2026, "0" * 64, "test")
+        answers = iter(("d", "q"))
+        lines: list[str] = []
+        # WHEN the console plays one call across halftime and then the manager quits
+        run_matchup_terminal(
+            session,
+            setup,
+            seed=18,
+            ask=lambda _prompt, answers=answers: next(answers),
+            write=lines.append,
+        )
+        # THEN the halftime score appears before the first Q3 play
+        halftime_index = next(index for index, line in enumerate(lines) if line.startswith("Halftime:"))
+        q3_index = next(index for index, line in enumerate(lines) if "Q3 " in line and line.startswith("Play "))
+        assert halftime_index < q3_index
+
+
+def test_q4_last_snap_scores_and_ends_regulation_without_reply() -> None:
+    """A terminal score on the last Q4 snap counts and ends the game."""
+    # GIVEN a final Q4 snap with a touchdown result
+    session = MatchupSession(
+        fixed_sampler([_play_result(points=TOUCHDOWN_POINTS, side="offense")]), TrainingCallPolicy([]), seed=16
+    )
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in Q4.
+    session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- leave one final snap.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
+    # WHEN the manager scores on the final snap
+    turn = session.step("rush")
+    result = session.finish()
+    # THEN Q4 ends with the score and no opponent reply
+    assert turn.plays[0].play.state.quarter == REGULATION_QUARTERS
+    assert result.complete is True
+    assert result.reason == "regulation complete"
+    assert (result.manager_score, result.opponent_score) == (TOUCHDOWN_POINTS, 0)
+    assert len(result.drives) == 1
+
+
+def test_tied_q4_finish_is_complete_without_overtime() -> None:
+    """A tie at 0:00 is a completed regulation result."""
+    # GIVEN a one-score manager lead and a turnover followed by an opponent touchdown
+    session = MatchupSession(
+        fixed_sampler([_play_result(turnover=True), _play_result(points=TOUCHDOWN_POINTS, side="offense")]),
+        TrainingCallPolicy([]),
+        seed=17,
+    )
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
+    session._manager_score = TOUCHDOWN_POINTS  # ruff: ignore[private-member-access] -- set a tied-game fixture.
+    session._seconds_remaining = 12  # ruff: ignore[private-member-access] -- allow one play per possession.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
+    # WHEN the opponent ties the score on the last snap
+    session.step("dropback")
+    result = session.finish()
+    # THEN regulation ends as a tie without an overtime possession
+    assert result.complete is True
+    assert result.reason == "regulation complete"
+    assert (result.manager_score, result.opponent_score) == (TOUCHDOWN_POINTS, TOUCHDOWN_POINTS)
+    assert [owner for owner, _ in result.drives] == ["Manager", "Opponent"]
+    assert "Regulation complete: Tie." in format_matchup_result(result)
+
+
+def test_last_snap_touchdown_and_safety_score_at_regulation_expiration() -> None:
+    """Terminal scoring on the final six seconds counts before regulation ends."""
+    # GIVEN a touchdown or safety on a final Q4 snap
     for scoring_side, points, expected in (("offense", 6, (6, 0)), ("defense", 2, (0, 2))):
         session = MatchupSession(
             fixed_sampler([_play_result(points=points, side=scoring_side)]), TrainingCallPolicy([]), seed=9
         )
+        session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
         session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- place the session on its final snap.
+        session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
         # WHEN the manager runs the final snap
         session.step("rush")
         result = session.finish()
@@ -209,13 +339,15 @@ def test_last_snap_touchdown_and_safety_score_at_expiration() -> None:
 
 
 def test_turnover_on_final_snap_does_not_start_reply_possession() -> None:
-    """A turnover on the last snap ends the half without a new possession."""
-    # GIVEN a turnover at six seconds remaining
+    """A turnover on the last Q4 snap ends regulation without a new possession."""
+    # GIVEN a turnover at six seconds remaining in Q4
     session = MatchupSession(fixed_sampler([_play_result(turnover=True)]), TrainingCallPolicy([]), seed=10)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
     session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- place the session on its final snap.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
     # WHEN the final snap turns the ball over
     session.step("dropback")
-    # THEN halftime ends without running the opponent
+    # THEN regulation ends without running the opponent
     result = session.finish()
     assert result.complete is True
     assert [owner for owner, _ in result.drives] == ["Manager"]
@@ -223,31 +355,35 @@ def test_turnover_on_final_snap_does_not_start_reply_possession() -> None:
 
 def test_expiration_mid_drive_ends_both_manager_and_cpu_possessions() -> None:
     """Either offense can run out the clock before completing its drive."""
-    # GIVEN the manager turns it over with 42 seconds left and the CPU rushes
+    # GIVEN the manager turns it over with 42 seconds left in Q4 and the CPU rushes
     session = MatchupSession(
         fixed_sampler([_play_result(turnover=True), _play_result()]), TrainingCallPolicy([]), seed=11
     )
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
     session._seconds_remaining = 42  # ruff: ignore[private-member-access] -- leave one CPU rush before expiration.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
     # WHEN the manager turnover advances time and the opponent snap expires it
     session.step("dropback")
-    # THEN both recorded drives end at halftime, with no manager reply
+    # THEN both recorded drives end at regulation, with no manager reply
     result = session.finish()
     assert result.complete is True
     assert [owner for owner, _ in result.drives] == ["Manager", "Opponent"]
-    assert result.drives[-1][1].reason == "halftime"
+    assert result.drives[-1][1].reason == "regulation complete"
 
 
 def test_manager_expiration_ends_continuing_snap_mid_drive() -> None:
-    """The manager's continuing play can expire the half in the middle of a drive."""
-    # GIVEN a continuing rush with six seconds left
+    """The manager's continuing play can expire regulation in the middle of a drive."""
+    # GIVEN a continuing rush with six seconds left in Q4
     session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=12)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
     session._seconds_remaining = 6  # ruff: ignore[private-member-access] -- expire during the manager's snap.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
     # WHEN the rush consumes more time than remains
     session.step("rush")
     # THEN the unfinished field position is not followed by another drive
     result = session.finish()
     assert result.complete is True
-    assert result.drives[0][1].reason == "halftime"
+    assert result.drives[0][1].reason == "regulation complete"
     assert len(result.drives) == 1
 
 

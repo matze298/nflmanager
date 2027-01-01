@@ -16,13 +16,13 @@ if TYPE_CHECKING:
 
 
 def format_intro(seed: int, setup: MatchupSetup) -> str:
-    """Format the reproducibility and training-data summary.
+    """Format the regulation matchup reproducibility summary.
 
     Returns:
         Introductory matchup text.
     """
     return (
-        f"First-half matchup · seed {seed} · 30:00 total · training through {setup.training_cutoff} · "
+        f"Regulation matchup · seed {seed} · 60:00 total · training through {setup.training_cutoff} · "
         f"snapshot {setup.snapshot_sha256[:12]}"
     )
 
@@ -33,7 +33,7 @@ def format_prompt(state: SnapState, score: tuple[int, int]) -> str:
     Returns:
         A prompt showing current time, score and call choices.
     """
-    quarter_clock = state.seconds_remaining - QUARTER_SECONDS if state.quarter == 1 else state.seconds_remaining
+    quarter_clock = state.seconds_remaining - QUARTER_SECONDS if state.quarter % 2 == 1 else state.seconds_remaining
     return (
         f"Q{state.quarter} {quarter_clock // 60}:{quarter_clock % 60:02} · Score {score[0]}-{score[1]} · "
         f"{down_distance_label(state)} · {field_position_label(state.yardline_100)} · "
@@ -64,8 +64,10 @@ def format_play(play: DrivePlay, seconds_remaining_after: int) -> str:
     if play.result["transition"]["terminal"]:
         detail += ", " + str(play.result["transition"]["scoring_side"] or "")
         detail += " touchdown" if play.result["transition"]["points"] == TOUCHDOWN_POINTS else " safety"
-    quarter = 1 if seconds_remaining_after > QUARTER_SECONDS else 2
-    clock = seconds_remaining_after - QUARTER_SECONDS if quarter == 1 else seconds_remaining_after
+    quarter = play.state.quarter
+    if play.state.seconds_remaining > QUARTER_SECONDS and seconds_remaining_after <= QUARTER_SECONDS:
+        quarter += 1
+    clock = seconds_remaining_after - QUARTER_SECONDS if quarter % 2 == 1 else seconds_remaining_after
     return (
         f"Play {play.index + 1}: {down_distance_label(play.state)} · {field_position_label(play.state.yardline_100)} · "
         f"{detail}, {outcome['yards_gained']:+} yd · Q{quarter} {clock // 60}:{clock % 60:02}"
@@ -102,8 +104,17 @@ def format_score(manager_score: int, opponent_score: int) -> str:
     return f"Score: Manager {manager_score} · Opponent {opponent_score}"
 
 
+def format_halftime(manager_score: int, opponent_score: int) -> str:
+    """Format the regulation halftime score and transition.
+
+    Returns:
+        The score at halftime and second-half possession note.
+    """
+    return f"Halftime: Manager {manager_score} · Opponent {opponent_score}. Q3 starts with Opponent at own 25."
+
+
 def format_matchup_result(result: MatchupResult) -> str:
-    """Format the halftime outcome or an incomplete session summary.
+    """Format the regulation outcome or an incomplete session summary.
 
     Returns:
         The final matchup result line.
@@ -117,4 +128,4 @@ def format_matchup_result(result: MatchupResult) -> str:
         if result.manager_score == result.opponent_score
         else ("Manager wins" if result.manager_score > result.opponent_score else "Opponent wins")
     )
-    return f"Halftime: {outcome}. Manager {result.manager_score} · Opponent {result.opponent_score}."
+    return f"Regulation complete: {outcome}. Manager {result.manager_score} · Opponent {result.opponent_score}."

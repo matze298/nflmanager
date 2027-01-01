@@ -1,4 +1,4 @@
-"""Timed alternating-possession manager matchups."""
+"""Four-quarter alternating-possession manager matchups."""
 
 from __future__ import annotations
 
@@ -44,10 +44,11 @@ class MatchupTurn:
     manager_score: int
     opponent_score: int
     seconds_remaining: int
+    halftime_score: tuple[int, int] | None = None
 
 
 class MatchupSession:
-    """Alternate manager and automated possessions through the first half."""
+    """Alternate manager and automated possessions through regulation."""
 
     def __init__(
         self,
@@ -56,7 +57,7 @@ class MatchupSession:
         *,
         seed: int,
     ) -> None:
-        """Start the manager at own 25 with 30 minutes remaining in the half."""
+        """Start the manager at own 25 with 30 minutes remaining in Q1/Q2."""
         self._sampler, self._policy, self._seed = sampler, policy, seed
         self._outcome_rng = random.Random(  # ruff: ignore[suspicious-non-cryptographic-random-usage] -- deterministic game replay.
             f"nfl-manager-matchup:outcome:{seed}"
@@ -65,12 +66,13 @@ class MatchupSession:
             f"nfl-manager-matchup:call:{seed}"
         )
         self._seconds_remaining = HALF_SECONDS
+        self._half = 1
         self._manager_score = self._opponent_score = 0
         self._drives: list[tuple[str, DriveResult]] = []
         self._owner = "Manager"
-        self._session = self._new_drive(0)
+        self._session = self._new_drive()
         self._complete = True
-        self._reason = "matchup complete"
+        self._reason = "regulation complete"
 
     @property
     def state(self) -> SnapState | None:
@@ -89,7 +91,7 @@ class MatchupSession:
 
     @property
     def seconds_remaining(self) -> int:
-        """Total first-half seconds remaining, from 1800 through zero."""
+        """Seconds remaining in the current half, from 1800 through zero."""
         return self._seconds_remaining
 
     @property
@@ -111,20 +113,25 @@ class MatchupSession:
             raise ValueError(message)
         first_new_drive = len(self._drives)
         owner = self._owner
+        halftime_score = None
         play = self._advance_clock(self._session.step(call))
         played = [PlayedSnap(owner, play, self._seconds_remaining)]
         if self._seconds_remaining == 0 and self._session.state is not None:
-            self._session.end("halftime")
+            self._session.end("halftime" if self._half == 1 else "regulation complete")
         if self._session.state is None:
             self._finish_drive()
+            if self._half == 1 and self._seconds_remaining == 0 and self._complete:
+                halftime_score = (self._manager_score, self._opponent_score)
+                self._start_second_half()
             if self._complete and self._seconds_remaining > 0:
-                self._run_opponent(played)
+                halftime_score = self._run_opponent(played) or halftime_score
         return MatchupTurn(
             tuple(played),
             tuple(self._drives[first_new_drive:]),
             self._manager_score,
             self._opponent_score,
             self._seconds_remaining,
+            halftime_score,
         )
 
     def finish(self, reason: str = "manager quit or input ended") -> MatchupResult:
@@ -143,15 +150,16 @@ class MatchupSession:
             self._reason,
         )
 
-    def _new_drive(self, possession_index: int, known_state: SnapState | None = None) -> DriveSession:
+    def _new_drive(self, known_state: SnapState | None = None) -> DriveSession:
         manager_margin = self._manager_score - self._opponent_score
-        differential = manager_margin if possession_index % 2 == 0 else -manager_margin
+        differential = manager_margin if self._owner == "Manager" else -manager_margin
         base = INITIAL_STATE if known_state is None else known_state
+        quarter = self._quarter_for_clock(self._seconds_remaining)
         state = SnapState(
             base.down,
             base.yards_to_go,
             base.yardline_100,
-            1 if self._seconds_remaining > QUARTER_SECONDS else 2,
+            quarter,
             self._seconds_remaining,
             differential,
         )
@@ -183,23 +191,39 @@ class MatchupSession:
             return
         if self._seconds_remaining == 0:
             self._session = None
-            self._reason = "halftime"
+            self._reason = "halftime" if self._half == 1 else "regulation complete"
             return
         self._owner = "Opponent" if self._owner == "Manager" else "Manager"
         # A known new-possession spot is retained; scores and unknown spots restart at own 25.
-        self._session = self._new_drive(len(self._drives), known_state)
+        self._session = self._new_drive(known_state)
 
-    def _run_opponent(self, played: list[PlayedSnap]) -> None:
-        while self._owner == "Opponent" and self._session is not None and self._session.state is not None:
-            state = self._session.state
-            probability = self._policy.dropback_probability(state)
-            call = "dropback" if self._call_rng.random() < probability else "rush"
-            play = self._advance_clock(self._session.step(call))
-            played.append(PlayedSnap(self._owner, play, self._seconds_remaining))
-            if self._seconds_remaining == 0 and self._session.state is not None:
-                self._session.end("halftime")
-        if self._owner == "Opponent" and self._session is not None:
+    def _start_second_half(self) -> None:
+        """Apply the provisional halftime kickoff and give the opponent Q3 possession."""
+        self._half = 2
+        self._seconds_remaining = HALF_SECONDS
+        self._owner = "Opponent"
+        self._session = self._new_drive()
+
+    def _run_opponent(self, played: list[PlayedSnap]) -> tuple[int, int] | None:
+        halftime_score = None
+        while self._owner == "Opponent" and self._session is not None:
+            while self._session is not None and self._session.state is not None:
+                state = self._session.state
+                probability = self._policy.dropback_probability(state)
+                call = "dropback" if self._call_rng.random() < probability else "rush"
+                play = self._advance_clock(self._session.step(call))
+                played.append(PlayedSnap(self._owner, play, self._seconds_remaining))
+                if self._seconds_remaining == 0 and self._session.state is not None:
+                    self._session.end("halftime" if self._half == 1 else "regulation complete")
+            if self._session is None:
+                return halftime_score
             self._finish_drive()
+            if self._half == 1 and self._seconds_remaining == 0 and self._complete:
+                halftime_score = (self._manager_score, self._opponent_score)
+                self._start_second_half()
+            else:
+                return halftime_score
+        return halftime_score
 
     def _advance_clock(self, play: DrivePlay) -> DrivePlay:
         """Apply game clock runoff and rewrite the recorded continuation state.
@@ -223,8 +247,12 @@ class MatchupSession:
             next_state["down"],
             next_state["yards_to_go"],
             next_state["yardline_100"],
-            1 if remaining > QUARTER_SECONDS else 2,
+            self._quarter_for_clock(remaining),
             remaining,
             differential,
         )
         return self._session.set_timed_next_state(state)
+
+    def _quarter_for_clock(self, seconds_remaining: int) -> int:
+        """Return the regulation quarter for the active half clock."""
+        return (1 if self._half == 1 else 3) + int(seconds_remaining <= QUARTER_SECONDS)

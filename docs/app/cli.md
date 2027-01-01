@@ -19,7 +19,7 @@ Historical snap transition replay is documented in [snap-replay.md](../research/
 
 ## Play a matchup
 
-After [downloading the play archive](play-data.md), run a timed first half
+After [downloading the play archive](play-data.md), run a timed regulation game
 between league-average teams. You start at your own 25, first-and-10, at 0–0.
 Enter `r` for a rush or `d` for a dropback. Watch the computer's response
 after your drive. Both teams go for it on fourth down.
@@ -28,11 +28,14 @@ after your drive. Both teams go for it on fourth down.
 uv run nflmanager play matchup --seed 42
 ```
 
-The half begins in Q1 at 15:00 and continues through Q2 to 0:00. Possession,
-down, distance, field position and score carry across the quarter break. The
-half ends at zero, even during a drive; a snap that starts with time remaining
-still resolves, including a score or turnover. Enter `q` on your turn to leave
-early. The result reports the halftime leader or a tie.
+The game begins in Q1 at 15:00 and plays four 15-minute quarters. Q1 and Q2
+share a 30-minute first-half clock; Q3 starts with a reset 30-minute second-half
+clock. Possession, down, distance, field position and score carry across quarter
+breaks. At halftime the score is preserved and the opponent starts Q3 at its own
+25 as a provisional kickoff. Each half ends at zero, even during a drive; a
+snap that starts with time remaining still resolves, including a score or
+turnover. Enter `q` on your turn to leave early. The final result reports a
+regulation winner or tie; there is no overtime.
 
 | How a drive ends | Points | Next starting spot |
 | --- | --- | --- |
@@ -46,11 +49,11 @@ and scrambles also use 30 seconds between plays. Incompletions, scores and
 possession changes use only the six-second snap cost. A play crossing the
 quarter boundary or end of the half is clamped to that boundary. These are
 provisional clock assumptions; there is no two-minute warning, timeout use,
-kicking or special end-of-half decision. The 25-yard restarts stand in for
-kicks and missing recovery spots; there are no returns or extra points. The
-computer estimates how often to drop back from historical calls in similar
-situations. The score differential is relative to the team currently on
-offense.
+kicking, returns, extra points, overtime or special end-of-half decision. The
+halftime Q3 opening and 25-yard score restarts stand in for kicks; missing
+recovery spots also restart at own 25. The computer estimates how often to drop
+back from historical calls in similar situations. Score differential is
+relative to the team currently on offense.
 
 ### Local data and replay
 

@@ -16,7 +16,7 @@ uv run nflmanager --version
 
 With the [play archive](docs/app/play-data.md) downloaded, run
 `uv run nflmanager play matchup --seed 42`. You call the offense and
-the computer responds through one timed first half.
+the computer responds through a complete timed regulation game.
 See the [matchup guide](docs/app/cli.md#play-a-matchup) for rules and replay.
 
 ## Development
