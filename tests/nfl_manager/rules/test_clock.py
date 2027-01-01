@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from itertools import starmap
 from typing import TYPE_CHECKING
 
-from nfl_manager.rules.clock import HALF_SECONDS, QUARTER_SECONDS, advance_half_clock, snap_clock_runoff
+from nfl_manager.rules.clock import (
+    HALF_SECONDS,
+    QUARTER_SECONDS,
+    TWO_MINUTE_WARNING_SECONDS,
+    advance_half_clock,
+    between_play_runoff,
+    snap_clock_runoff,
+)
 
 if TYPE_CHECKING:
     from nfl_manager.interfaces.play import Outcome, SnapResult
@@ -82,8 +90,18 @@ def test_runoff_categories_distinguish_continuing_and_stopping_plays() -> None:
         snap_clock_runoff("dropback", turnover),
     ]
 
-    # THEN continuing clock-running plays use 36 seconds and others use six
-    assert costs == [36, 36, 36, 36, 6, 6, 6]
+    # THEN every snap costs six seconds and selected continuations add 30
+    assert costs == [6, 6, 6, 6, 6, 6, 6]
+    calls_and_results = (
+        ("rush", rush),
+        ("dropback", completion),
+        ("dropback", sack),
+        ("dropback", scramble),
+        ("dropback", incomplete),
+        ("rush", touchdown),
+        ("dropback", turnover),
+    )
+    assert list(starmap(between_play_runoff, calls_and_results)) == [30, 30, 30, 30, 0, 0, 0]
 
 
 def test_half_clock_clamps_at_quarter_boundary_and_zero() -> None:
@@ -97,3 +115,14 @@ def test_half_clock_clamps_at_quarter_boundary_and_zero() -> None:
 
     # THEN Q1 stops at Q2 15:00 and the half stops at zero
     assert remaining == [HALF_SECONDS - 36, QUARTER_SECONDS, QUARTER_SECONDS - 36, 0]
+
+
+def test_half_clock_clamps_at_two_minute_warning() -> None:
+    """The snap and between-play runoff cannot cross the automatic warning."""
+    # GIVEN six-second snaps and a 30-second continuation near two minutes
+    # WHEN each runoff crosses 2:00
+    snap_remaining = advance_half_clock(TWO_MINUTE_WARNING_SECONDS + 4, snap_clock_runoff("rush", _snap_result()))
+    runoff_remaining = advance_half_clock(TWO_MINUTE_WARNING_SECONDS + 20, 30)
+    # THEN each clock stops at 2:00 for the warning
+    assert snap_remaining == TWO_MINUTE_WARNING_SECONDS
+    assert runoff_remaining == TWO_MINUTE_WARNING_SECONDS

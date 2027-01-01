@@ -13,14 +13,21 @@ from nfl_manager.game.presentation import (
     format_prompt,
     format_restart_note,
     format_score,
+    format_two_minute_warning,
 )
 from nfl_manager.game.replay import build_replay_identity, format_replay_identity
-from nfl_manager.rules.clock import FIRST_HALF_FINAL_QUARTER, SECOND_HALF_OPENING_QUARTER
+from nfl_manager.rules.clock import (
+    BETWEEN_PLAY_SECONDS,
+    FIRST_HALF_FINAL_QUARTER,
+    SECOND_HALF_OPENING_QUARTER,
+    SNAP_SECONDS,
+    TWO_MINUTE_WARNING_SECONDS,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from nfl_manager.game.matchup import MatchupResult, MatchupSession, MatchupTurn
+    from nfl_manager.game.matchup import MatchupResult, MatchupSession, MatchupTurn, PlayedSnap
     from nfl_manager.game.setup import MatchupSetup
 
 
@@ -42,7 +49,18 @@ def run_matchup_terminal(
     shown_score = session.score
     while (state := session.state) is not None:
         try:
-            answer = ask(format_prompt(state, session.score)).strip().lower()
+            answer = (
+                ask(
+                    format_prompt(
+                        state,
+                        session.score,
+                        session.timeouts_remaining("Manager"),
+                        session.timeouts_remaining("Opponent"),
+                    )
+                )
+                .strip()
+                .lower()
+            )
         except EOFError:
             break
         if answer == "q":
@@ -50,7 +68,12 @@ def run_matchup_terminal(
         if answer not in {"r", "rush", "d", "dropback"}:
             write("Choose r, d, or q.")
             continue
-        turn = session.step("rush" if answer in {"r", "rush"} else "dropback")
+        timeout_after_play = False
+        timeout_prompt_window = TWO_MINUTE_WARNING_SECONDS + SNAP_SECONDS + BETWEEN_PLAY_SECONDS
+        if state.seconds_remaining <= timeout_prompt_window and session.timeouts_remaining("Manager") > 0:
+            timeout_after_play = ask("Use a timeout after this snap if it would otherwise run 30 seconds? [y/N]: ")
+            timeout_after_play = timeout_after_play.strip().lower() in {"y", "yes"}
+        turn = session.step("rush" if answer in {"r", "rush"} else "dropback", timeout_after_play=timeout_after_play)
         shown_score = _write_turn(turn, shown_score, write)
     result = session.finish()
     write(format_matchup_result(result))
@@ -83,7 +106,7 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
         if played.owner == "Opponent" and not opponent_header_shown:
             write("Opponent plays:")
             opponent_header_shown = True
-        write(format_play(played.play, played.seconds_remaining_after))
+        _write_played_snap(played, write)
         prior_owner = played.owner
         prior_quarter = played.play.state.quarter
     if prior_owner is not None:
@@ -94,6 +117,16 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
     if score != shown_score:
         write(format_score(*score))
     return score
+
+
+def _write_played_snap(played: PlayedSnap, write: Callable[[str], None]) -> None:
+    """Render a play and any clock event immediately after it."""
+    write(format_play(played.play, played.seconds_remaining_after))
+    if played.warning_after:
+        write(format_two_minute_warning(played.play.state.quarter))
+    if played.timeout_used_after:
+        clock = f"{played.seconds_remaining_after // 60}:{played.seconds_remaining_after % 60:02}"
+        write(f"{played.owner} timeout used · {clock} remaining.")
 
 
 def _write_next_drive_end(owner: str, drive_ends: list[tuple[str, str]], write: Callable[[str], None]) -> None:

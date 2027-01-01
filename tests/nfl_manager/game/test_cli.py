@@ -59,7 +59,9 @@ def test_matchup_cli_reprompts_invalid_input_and_reports_replay_identity(
     )
     # THEN the command prompts again and records the touchdown and replay metadata
     assert result.exit_code == 0, result.output
-    assert "Q1 15:00 · Score 0-0 · 1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]" in result.output
+    assert (
+        "Q1 15:00 · Score 0-0 · Timeouts 3-3 · 1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]"
+    ) in result.output
     assert "Choose r, d, or q." in result.output
     assert "Matchup incomplete:" in result.output
     assert "training_cutoff=1999" in result.output

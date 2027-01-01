@@ -7,8 +7,18 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession
-from nfl_manager.interfaces.play import SnapState
-from nfl_manager.rules.clock import HALF_SECONDS, QUARTER_SECONDS, advance_half_clock, snap_clock_runoff
+from nfl_manager.interfaces.play import SnapResult, SnapState
+from nfl_manager.rules.clock import (
+    BETWEEN_PLAY_SECONDS,
+    HALF_SECONDS,
+    QUARTER_SECONDS,
+    SNAP_SECONDS,
+    TIMEOUTS_PER_HALF,
+    TWO_MINUTE_WARNING_SECONDS,
+    advance_half_clock,
+    between_play_runoff,
+    snap_clock_runoff,
+)
 
 if TYPE_CHECKING:
     from nfl_manager.game.interfaces import CallPolicy, OutcomeSampler
@@ -24,6 +34,16 @@ class MatchupResult:
     opponent_score: int
     complete: bool
     reason: str
+    timeouts: tuple[TimeoutEvent, ...] = ()
+
+
+@dataclass(frozen=True)
+class TimeoutEvent:
+    """One offensive timeout charged after a continuing snap."""
+
+    owner: str
+    half: int
+    seconds_remaining: int
 
 
 @dataclass(frozen=True)
@@ -33,6 +53,8 @@ class PlayedSnap:
     owner: str
     play: DrivePlay
     seconds_remaining_after: int
+    warning_after: bool = False
+    timeout_used_after: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +91,9 @@ class MatchupSession:
         self._half = 1
         self._manager_score = self._opponent_score = 0
         self._drives: list[tuple[str, DriveResult]] = []
+        self._timeouts_remaining = {"Manager": TIMEOUTS_PER_HALF, "Opponent": TIMEOUTS_PER_HALF}
+        self._timeouts: list[TimeoutEvent] = []
+        self._warning_announced_half: int | None = None
         self._owner = "Manager"
         self._session = self._new_drive()
         self._complete = True
@@ -99,7 +124,11 @@ class MatchupSession:
         """Recorded finished possessions."""
         return tuple(self._drives)
 
-    def step(self, call: str) -> MatchupTurn:
+    def timeouts_remaining(self, owner: str) -> int:
+        """Return the active half's remaining timeouts for one team."""
+        return self._timeouts_remaining[owner]
+
+    def step(self, call: str, *, timeout_after_play: bool = False) -> MatchupTurn:
         """Apply one manager call, then run the opponent's response automatically.
 
         Returns:
@@ -114,8 +143,10 @@ class MatchupSession:
         first_new_drive = len(self._drives)
         owner = self._owner
         halftime_score = None
-        play = self._advance_clock(self._session.step(call))
-        played = [PlayedSnap(owner, play, self._seconds_remaining)]
+        play, warning, timeout_used = self._advance_clock(
+            self._session.step(call), timeout_after_play=timeout_after_play
+        )
+        played = [PlayedSnap(owner, play, self._seconds_remaining, warning, timeout_used)]
         if self._seconds_remaining == 0 and self._session.state is not None:
             self._session.end("halftime" if self._half == 1 else "regulation complete")
         if self._session.state is None:
@@ -148,6 +179,7 @@ class MatchupSession:
             self._opponent_score,
             self._complete,
             self._reason,
+            tuple(self._timeouts),
         )
 
     def _new_drive(self, known_state: SnapState | None = None) -> DriveSession:
@@ -201,6 +233,8 @@ class MatchupSession:
         """Apply the provisional halftime kickoff and give the opponent Q3 possession."""
         self._half = 2
         self._seconds_remaining = HALF_SECONDS
+        self._timeouts_remaining = {"Manager": TIMEOUTS_PER_HALF, "Opponent": TIMEOUTS_PER_HALF}
+        self._warning_announced_half = None
         self._owner = "Opponent"
         self._session = self._new_drive()
 
@@ -211,8 +245,10 @@ class MatchupSession:
                 state = self._session.state
                 probability = self._policy.dropback_probability(state)
                 call = "dropback" if self._call_rng.random() < probability else "rush"
-                play = self._advance_clock(self._session.step(call))
-                played.append(PlayedSnap(self._owner, play, self._seconds_remaining))
+                sampled_play = self._session.step(call)
+                timeout_after_play = self._opponent_should_timeout(call, sampled_play.result)
+                play, warning, timeout_used = self._advance_clock(sampled_play, timeout_after_play=timeout_after_play)
+                played.append(PlayedSnap(self._owner, play, self._seconds_remaining, warning, timeout_used))
                 if self._seconds_remaining == 0 and self._session.state is not None:
                     self._session.end("halftime" if self._half == 1 else "regulation complete")
             if self._session is None:
@@ -225,22 +261,59 @@ class MatchupSession:
                 return halftime_score
         return halftime_score
 
-    def _advance_clock(self, play: DrivePlay) -> DrivePlay:
+    def _opponent_should_timeout(self, call: str, result: SnapResult) -> bool:
+        """Save the clock when the opponent is tied or trailing late in a half.
+
+        Returns:
+            Whether the sampled play is eligible for an opponent timeout.
+        """
+        after_snap = advance_half_clock(self._seconds_remaining, SNAP_SECONDS)
+        snap_crosses_warning = (
+            self._seconds_remaining > TWO_MINUTE_WARNING_SECONDS and after_snap == TWO_MINUTE_WARNING_SECONDS
+        )
+        return (
+            self._owner == "Opponent"
+            and after_snap <= TWO_MINUTE_WARNING_SECONDS + BETWEEN_PLAY_SECONDS
+            and not snap_crosses_warning
+            and between_play_runoff(call, result) > 0
+            and self._opponent_score <= self._manager_score
+            and self._timeouts_remaining["Opponent"] > 0
+        )
+
+    def _advance_clock(self, play: DrivePlay, *, timeout_after_play: bool = False) -> tuple[DrivePlay, bool, bool]:
         """Apply game clock runoff and rewrite the recorded continuation state.
 
         Returns:
             The play with exact post-snap clock metadata.
         """
         transition = play.result["transition"]
-        runoff = snap_clock_runoff(play.call, play.result)
-        remaining = advance_half_clock(self._seconds_remaining, runoff)
-        self._seconds_remaining = remaining
+        before_snap = self._seconds_remaining
+        snap_remaining = advance_half_clock(before_snap, snap_clock_runoff(play.call, play.result))
+        warning = self._mark_two_minute_warning(before_snap, snap_remaining)
+        crossed_quarter = before_snap > QUARTER_SECONDS and snap_remaining == QUARTER_SECONDS
+        self._seconds_remaining = snap_remaining
+        between_runoff = between_play_runoff(play.call, play.result)
+        timeout_used = False
+        if between_runoff and not warning and not crossed_quarter:
+            if (
+                timeout_after_play
+                and self._seconds_remaining <= TWO_MINUTE_WARNING_SECONDS + between_runoff
+                and self._timeouts_remaining[self._owner] > 0
+            ):
+                self._timeouts_remaining[self._owner] -= 1
+                self._timeouts.append(TimeoutEvent(self._owner, self._half, self._seconds_remaining))
+                timeout_used = True
+            else:
+                before_runoff = self._seconds_remaining
+                self._seconds_remaining = advance_half_clock(before_runoff, between_runoff)
+                warning = self._mark_two_minute_warning(before_runoff, self._seconds_remaining) or warning
+        remaining = self._seconds_remaining
         play = DrivePlay(play.index, play.state, play.call, play.seed, play.result, remaining)
         if self._session is not None:
             self._session.update_last_play(play)
         next_state = transition["next_state"]
         if next_state is None or self._session is None:
-            return play
+            return play, warning, timeout_used
         margin = self._manager_score - self._opponent_score
         differential = margin if self._owner == "Manager" else -margin
         state = SnapState(
@@ -251,7 +324,22 @@ class MatchupSession:
             remaining,
             differential,
         )
-        return self._session.set_timed_next_state(state)
+        return self._session.set_timed_next_state(state), warning, timeout_used
+
+    def _mark_two_minute_warning(self, before: int, after: int) -> bool:
+        """Record a single two-minute warning when clock runoff crosses 2:00.
+
+        Returns:
+            Whether the warning should be announced.
+        """
+        if (
+            before > TWO_MINUTE_WARNING_SECONDS
+            and after == TWO_MINUTE_WARNING_SECONDS
+            and self._warning_announced_half != self._half
+        ):
+            self._warning_announced_half = self._half
+            return True
+        return False
 
     def _quarter_for_clock(self, seconds_remaining: int) -> int:
         """Return the regulation quarter for the active half clock."""
