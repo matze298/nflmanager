@@ -19,18 +19,20 @@ Historical snap transition replay is documented in [snap-replay.md](../research/
 
 ## Play a matchup
 
-After [downloading the play archive](play-data.md), run an untimed matchup
-between league-average teams. You start at your own 25. Enter `r` for a
-rush or `d` for a dropback. Watch the computer's response after your drive.
-Both teams go for it on fourth down.
+After [downloading the play archive](play-data.md), run a timed first half
+between league-average teams. You start at your own 25, first-and-10, at 0–0.
+Enter `r` for a rush or `d` for a dropback. Watch the computer's response
+after your drive. Both teams go for it on fourth down.
 
 ```console
 uv run nflmanager play matchup --seed 42
 ```
 
-Each side gets two possessions by default. Add `--possessions-per-side 1`
-for one drive each. The higher score wins once both sides have played all
-their possessions. Ties stand. Enter `q` on your turn to leave early.
+The half begins in Q1 at 15:00 and continues through Q2 to 0:00. Possession,
+down, distance, field position and score carry across the quarter break. The
+half ends at zero, even during a drive; a snap that starts with time remaining
+still resolves, including a score or turnover. Enter `q` on your turn to leave
+early. The result reports the halftime leader or a tie.
 
 | How a drive ends | Points | Next starting spot |
 | --- | --- | --- |
@@ -39,10 +41,16 @@ their possessions. Ties stand. Enter `q` on your turn to leave early.
 | Failed fourth down | None | Where the play ended, viewed from the new offense |
 | Interception or lost fumble | None | Recovery spot if known, otherwise the new offense's 25 |
 
-The 25-yard restarts stand in for kicks and missing recovery spots. There
-are no returns, extra points or clock management. The computer estimates
-how often to drop back from historical calls in similar situations. The
-score differential is relative to the team currently on offense.
+Each snap costs six seconds. Continuing in-bounds rushes, completions, sacks
+and scrambles also use 30 seconds between plays. Incompletions, scores and
+possession changes use only the six-second snap cost. A play crossing the
+quarter boundary or end of the half is clamped to that boundary. These are
+provisional clock assumptions; there is no two-minute warning, timeout use,
+kicking or special end-of-half decision. The 25-yard restarts stand in for
+kicks and missing recovery spots; there are no returns or extra points. The
+computer estimates how often to drop back from historical calls in similar
+situations. The score differential is relative to the team currently on
+offense.
 
 ### Local data and replay
 
@@ -53,7 +61,7 @@ matchup. A new launch rebuilds them from the selected seasons.
 
 Use `--source-dir` to change the default archive directory (`data/raw/pbp`)
 or `--training-cutoff 2025` to exclude later seasons. To replay a matchup,
-use the same archive, model version, cutoff, seed and possession count.
+use the same archive, model version, cutoff and seed.
 Enter the manager's calls from the replay record in order. The computer's
 choices use a separate random stream from the play outcomes. Check the
 snapshot hash if results differ after an archive refresh.

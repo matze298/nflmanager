@@ -10,6 +10,10 @@
 
 Follow [DOCS.md](DOCS.md). Keep package code in src/nfl_manager and tests in tests/nfl_manager.
 
+## Game entry points
+
+- Until distinct game modes are supported, expose only the complete game mode as a user-facing entry point. Keep drive-level play-through as an internal simulation building block, not a separate CLI mode.
+
 ## Development
 
 - Before committing or pushing, verify the checkout has the repository's `pyproject.toml` and lockfile and an installed pre-commit hook. If the supplied workspace is incomplete, restore a writable Git worktree from the repository remote or an available bundle, then fetch the current branch through an available connected source. Run the configured hooks and fix all failures. If a check depends on an external service that is unreachable, report the failure and confirm CI runs that check before pushing.

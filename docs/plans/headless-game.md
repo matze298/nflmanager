@@ -6,12 +6,15 @@ converting, losing possession and scoring for each choice. Let a manager
 override the automated call. Defer player ratings and scheme effects until
 the league baseline works. See the [evidence and download](../research/play-outcomes.md).
 
-## Next milestone — timed play
+## Implemented milestone — timed first half
 
-Build on the [untimed matchup](../app/cli.md#play-a-matchup). Track time
-across snaps and possession changes. Start with one half and verify clock
-stops, runoff and expiration before adding timeouts and end-of-half calls.
-Replace simplified restarts as kicking and recovery rules become available.
+The [matchup](../app/cli.md#play-a-matchup) now runs Q1 and Q2 with a
+continuous half clock. Each snap costs six seconds; selected continuing plays
+also add a provisional 30-second between-play runoff. The game resolves a snap
+that starts before expiration, then ends the half at zero without granting a
+reply possession. Quarter, score and drive state continue across the Q1/Q2
+boundary. Timeouts, two-minute warning, kicking, returns and special
+end-of-half decisions remain gaps.
 
 ### Deferred calibration
 
@@ -26,12 +29,11 @@ these gaps affect decisions or scoring across possessions.
 - Compare drive lengths, turnovers and touchdown rates with historical
   drives under comparable starting conditions and fourth-down choices.
 
-## Playable milestones after the untimed matchup
+## Playable milestones after the timed first half
 
-1. Play a timed half with the automated opponent.
-2. Play regulation with a clock, timeouts, kicking decisions and special teams.
-3. Introduce team and player differences once league-average games work.
-4. Connect games to the schedule, standings and roster decisions for a season.
+1. Play regulation with a clock, timeouts, kicking decisions and special teams.
+2. Introduce team and player differences once league-average games work.
+3. Connect games to the schedule, standings and roster decisions for a season.
 
 ## 1. Data audit implemented
 
