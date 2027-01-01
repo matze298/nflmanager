@@ -6,6 +6,11 @@ from collections import Counter, defaultdict
 from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG
+from nfl_manager.rules.clock import REGULATION_QUARTERS, TWO_MINUTE_WARNING_SECONDS
+from nfl_manager.rules.kicking import MIDFIELD_YARDLINE_100
+from nfl_manager.rules.transition import FOURTH_DOWN
+
+OPPONENT_PUNT_MIN_YARDS_TO_GO = 2
 
 if TYPE_CHECKING:
     from nfl_manager.data.play_interfaces import PlayRecord
@@ -52,3 +57,24 @@ class TrainingCallPolicy:
             score,
         ]
         return (local["dropback"] + self._k * down_rate) / (sum(local.values()) + self._k)
+
+
+def opponent_should_punt(state: SnapState) -> bool:
+    """Use the provisional fourth-down punt policy for automated possessions.
+
+    The opponent punts from its own half on fourth-and-two or longer, unless
+    trailing during the final two minutes of Q4.
+
+    Returns:
+        Whether the opponent should punt in the current state.
+    """
+    return (
+        state.down == FOURTH_DOWN
+        and state.yards_to_go >= OPPONENT_PUNT_MIN_YARDS_TO_GO
+        and state.yardline_100 >= MIDFIELD_YARDLINE_100
+        and not (
+            state.quarter == REGULATION_QUARTERS
+            and state.seconds_remaining <= TWO_MINUTE_WARNING_SECONDS
+            and state.score_differential < 0
+        )
+    )

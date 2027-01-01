@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from nfl_manager.game.matchup import PlayedPunt
 from nfl_manager.game.presentation import (
     format_drive_end,
     format_halftime,
@@ -11,6 +12,7 @@ from nfl_manager.game.presentation import (
     format_matchup_result,
     format_play,
     format_prompt,
+    format_punt,
     format_restart_note,
     format_score,
     format_two_minute_warning,
@@ -23,6 +25,7 @@ from nfl_manager.rules.clock import (
     SNAP_SECONDS,
     TWO_MINUTE_WARNING_SECONDS,
 )
+from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -65,8 +68,15 @@ def run_matchup_terminal(
             break
         if answer == "q":
             break
-        if answer not in {"r", "rush", "d", "dropback"}:
-            write("Choose r, d, or q.")
+        allowed = {"r", "rush", "d", "dropback"}
+        if state.down == FOURTH_DOWN:
+            allowed.add("p")
+        if answer not in allowed:
+            write("Choose r, d, or q; punt [p] is available only on fourth down.")
+            continue
+        if answer == "p":
+            turn = session.step("punt")
+            shown_score = _write_turn(turn, shown_score, write)
             continue
         timeout_after_play = False
         timeout_prompt_window = TWO_MINUTE_WARNING_SECONDS + SNAP_SECONDS + BETWEEN_PLAY_SECONDS
@@ -92,23 +102,28 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
     drive_end = [(owner, drive_result.reason) for owner, drive_result in turn.completed_drives]
     prior_owner: str | None = None
     prior_quarter: int | None = None
-    for played in turn.plays:
-        if (
-            prior_quarter == FIRST_HALF_FINAL_QUARTER
-            and played.play.state.quarter == SECOND_HALF_OPENING_QUARTER
-            and turn.halftime_score is not None
-        ):
-            if prior_owner is not None:
-                _write_next_drive_end(prior_owner, drive_end, write)
-            write(format_halftime(*turn.halftime_score))
-        elif prior_owner is not None and played.owner != prior_owner:
-            _write_next_drive_end(prior_owner, drive_end, write)
+    for played in turn.events:
+        state = played.punt.state if isinstance(played, PlayedPunt) else played.play.state
+        _write_turn_boundary(
+            prior_owner,
+            played.owner,
+            prior_quarter,
+            state.quarter,
+            turn.halftime_score,
+            drive_end,
+            write,
+        )
         if played.owner == "Opponent" and not opponent_header_shown:
             write("Opponent plays:")
             opponent_header_shown = True
-        _write_played_snap(played, write)
+        if isinstance(played, PlayedPunt):
+            write(format_punt(played.owner, played.punt))
+            if played.warning_after:
+                write(format_two_minute_warning(state.quarter))
+        else:
+            _write_played_snap(played, write)
         prior_owner = played.owner
-        prior_quarter = played.play.state.quarter
+        prior_quarter = state.quarter
     if prior_owner is not None:
         _write_next_drive_end(prior_owner, drive_end, write)
     for owner, reason in drive_end:
@@ -117,6 +132,28 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
     if score != shown_score:
         write(format_score(*score))
     return score
+
+
+def _write_turn_boundary(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] -- ordered event context.
+    prior_owner: str | None,
+    owner: str,
+    prior_quarter: int | None,
+    quarter: int,
+    halftime_score: tuple[int, int] | None,
+    drive_ends: list[tuple[str, str]],
+    write: Callable[[str], None],
+) -> None:
+    """Print drive ends and halftime before the next game event."""
+    if (
+        prior_quarter == FIRST_HALF_FINAL_QUARTER
+        and quarter == SECOND_HALF_OPENING_QUARTER
+        and halftime_score is not None
+    ):
+        if prior_owner is not None:
+            _write_next_drive_end(prior_owner, drive_ends, write)
+        write(format_halftime(*halftime_score))
+    elif prior_owner is not None and owner != prior_owner:
+        _write_next_drive_end(prior_owner, drive_ends, write)
 
 
 def _write_played_snap(played: PlayedSnap, write: Callable[[str], None]) -> None:

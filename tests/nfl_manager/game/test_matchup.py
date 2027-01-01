@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from nfl_manager.data.play_interfaces import PlayRecord
 from nfl_manager.game.console import run_matchup_terminal
 from nfl_manager.game.matchup import (
     MatchupSession,
+    PlayedPunt,
 )
 from nfl_manager.game.policies import TrainingCallPolicy
 from nfl_manager.game.presentation import format_matchup_result
@@ -22,10 +25,12 @@ from nfl_manager.rules.clock import (
     TWO_MINUTE_WARNING_SECONDS,
     snap_clock_runoff,
 )
+from nfl_manager.rules.kicking import PUNT_NET_YARDS, TOUCHBACK_YARDLINE_100
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
 OWN_25_YARDLINE = 75
+OPPONENT_OWN_30_YARDLINE = 70
 
 
 def _play_result(
@@ -452,6 +457,138 @@ def test_opponent_uses_timeout_when_tied_inside_two_minutes() -> None:
     assert session._timeouts[-1].owner == "Opponent"  # ruff: ignore[private-member-access] -- inspect policy decision.
     assert turn.plays[1].seconds_remaining_after == 100 - 2 * SNAP_SECONDS
     assert turn.plays[-1].seconds_remaining_after == 100 - 3 * SNAP_SECONDS
+
+
+def test_manager_punt_uses_only_six_seconds_and_records_replay_call() -> None:
+    """A manager punt starts the opponent at the fixed receiving spot without runoff."""
+    # GIVEN a fourth-down punt and a deterministic opponent turnover
+    sampler = fixed_sampler([_play_result(turnover=True)])
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=31)
+    session._seconds_remaining = 300  # ruff: ignore[private-member-access] -- set a visible punt clock.
+    session._session = session._new_drive(SnapState(4, 4, 60, 2, 300, 0))  # ruff: ignore[private-member-access] -- set fourth down.
+    # WHEN the manager punts
+    turn = session.step("punt", timeout_after_play=True)
+    result = session.finish()
+    # THEN the punt costs only six seconds, does not consume a timeout, and replays as a punt call
+    assert isinstance(turn.events[0], PlayedPunt)
+    punt = turn.events[0]
+    assert (punt.punt.net_yards, punt.punt.receiving_yardline_100, punt.punt.touchback) == (
+        PUNT_NET_YARDS,
+        TOUCHBACK_YARDLINE_100,
+        False,
+    )
+    assert punt.seconds_remaining_after == 300 - SNAP_SECONDS
+    assert session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF
+    assert result.drives[0][1].net_yards == 0
+    setup = MatchupSetup(sampler, TrainingCallPolicy([]), 2026, "0" * 64, "test")
+    replay = build_replay_identity(result, setup, 31)
+    assert replay.calls[0]["calls"] == ["punt"]
+
+
+def test_manager_punt_before_fourth_down_is_rejected_without_sampling() -> None:
+    """An early punt does not consume a sampler result or play seed."""
+    # GIVEN the manager on first down
+    session = MatchupSession(fixed_sampler([]), TrainingCallPolicy([]), seed=32)
+    # WHEN the manager tries to punt
+    # THEN the decision is rejected without advancing the drive
+    with pytest.raises(ValueError, match="only allowed on fourth down"):
+        session.step("punt")
+    assert session._session is not None  # ruff: ignore[private-member-access] -- inspect unchanged drive state.
+    assert session._session.play_count == 0  # ruff: ignore[private-member-access] -- prove no sampler call occurred.
+
+
+def test_opponent_punts_on_fourth_down_in_own_half() -> None:
+    """The automated opponent punts rather than sampling on fourth and two."""
+    # GIVEN a manager turnover that gives the opponent fourth and two in its own half
+    opponent_fourth = SnapState(4, 2, OPPONENT_OWN_30_YARDLINE, 2, 1800, 0)
+    session = MatchupSession(
+        fixed_sampler([_play_result(turnover=True, next_state=opponent_fourth)]),
+        TrainingCallPolicy([]),
+        seed=33,
+    )
+    # WHEN the opponent's turn is simulated
+    turn = session.step("dropback")
+    # THEN the opponent punts and the manager gets the ball at the receiving spot
+    punt = next(event for event in turn.events if isinstance(event, PlayedPunt))
+    assert punt.owner == "Opponent"
+    assert punt.punt.receiving_yardline_100 == OPPONENT_OWN_30_YARDLINE
+    assert session.state is not None
+    assert (session.state.down, session.state.yardline_100) == (1, OPPONENT_OWN_30_YARDLINE)
+
+
+def test_late_q4_trailing_opponent_goes_for_fourth_down() -> None:
+    """The opponent does not punt while trailing late in Q4."""
+    # GIVEN the opponent trails on fourth and two in its own half under two minutes
+    opponent_fourth = SnapState(4, 2, OPPONENT_OWN_30_YARDLINE, 4, 100, -7)
+    session = MatchupSession(
+        fixed_sampler([_play_result(turnover=True, next_state=opponent_fourth), _play_result(turnover=True)]),
+        AlwaysRushPolicy([]),
+        seed=34,
+    )
+    session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    session._seconds_remaining = 106  # ruff: ignore[private-member-access] -- leave under two minutes after turnover.
+    session._manager_score = 7  # ruff: ignore[private-member-access] -- make opponent trail.
+    session._session = session._new_drive(SnapState(1, 10, 75, 4, 106, 7))  # ruff: ignore[private-member-access] -- refresh Q4 state.
+    # WHEN the opponent reaches fourth down
+    turn = session.step("dropback")
+    # THEN it samples a scrimmage play instead of punting
+    opponent_events = [event for event in turn.events if event.owner == "Opponent"]
+    assert len(opponent_events) == 1
+    assert not isinstance(opponent_events[0], PlayedPunt)
+
+
+def test_punt_crosses_two_minute_warning_and_q4_expiration_ends_without_reply() -> None:
+    """Punts honor the warning boundary and a last Q4 punt gets no reply."""
+    # GIVEN a manager fourth-down punt at 2:06 in Q4
+    warning_session = MatchupSession(fixed_sampler([_play_result(turnover=True)]), TrainingCallPolicy([]), seed=35)
+    warning_session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    warning_session._seconds_remaining = TWO_MINUTE_WARNING_SECONDS + SNAP_SECONDS  # ruff: ignore[private-member-access] -- cross warning on punt.
+    warning_session._session = warning_session._new_drive(SnapState(4, 4, 70, 4, 126, 0))  # ruff: ignore[private-member-access] -- set fourth down.
+    # WHEN the punt consumes the six-second snap cost
+    warning_turn = warning_session.step("punt")
+    # THEN it stops at 2:00 for the warning and charges no timeout
+    warning_punt = warning_turn.events[0]
+    assert isinstance(warning_punt, PlayedPunt)
+    assert warning_punt.warning_after is True
+    assert warning_punt.seconds_remaining_after == TWO_MINUTE_WARNING_SECONDS
+    assert warning_session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF
+
+    # GIVEN a fourth-down punt at 0:06 in Q4
+    final_session = MatchupSession(fixed_sampler([]), TrainingCallPolicy([]), seed=36)
+    final_session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    final_session._seconds_remaining = SNAP_SECONDS  # ruff: ignore[private-member-access] -- leave one final punt.
+    final_session._session = final_session._new_drive(SnapState(4, 4, 70, 4, SNAP_SECONDS, 0))  # ruff: ignore[private-member-access] -- set fourth down.
+    # WHEN the punt expires regulation
+    final_turn = final_session.step("punt")
+    result = final_session.finish()
+    # THEN regulation ends without an opponent possession
+    assert len(final_turn.events) == 1
+    assert result.reason == "regulation complete"
+    assert [owner for owner, _drive in result.drives] == ["Manager"]
+
+
+def test_console_offers_punt_only_on_fourth_down_and_prints_receiving_spot() -> None:
+    """The console only offers punts on fourth down and prints their field spot."""
+    # GIVEN a manager on fourth down with the clock about to expire
+    session = MatchupSession(fixed_sampler([]), TrainingCallPolicy([]), seed=37)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    session._seconds_remaining = SNAP_SECONDS  # ruff: ignore[private-member-access] -- prevent an opponent reply.
+    session._session = session._new_drive(SnapState(4, 4, 60, 4, SNAP_SECONDS, 0))  # ruff: ignore[private-member-access] -- set fourth down.
+    setup = MatchupSetup(session._sampler, session._policy, 2026, "0" * 64, "test")  # ruff: ignore[private-member-access] -- reuse fixtures.
+    prompts: list[str] = []
+    answers = iter(("p",))
+    lines: list[str] = []
+    # WHEN the manager chooses punt
+    run_matchup_terminal(
+        session,
+        setup,
+        seed=37,
+        ask=lambda prompt: (prompts.append(prompt), next(answers))[1],
+        write=lines.append,
+    )
+    # THEN punt is shown as an available call and the receiving spot is printed
+    assert "Punt [p]" in prompts[0]
+    assert any("Manager punts 40 net yards. Receiver starts own 20." in line for line in lines)
 
 
 def test_q4_last_snap_scores_and_ends_regulation_without_reply() -> None:

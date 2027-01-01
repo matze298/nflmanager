@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 from nfl_manager.game.labels import down_distance_label, field_position_label
 from nfl_manager.rules.clock import QUARTER_SECONDS, TIMEOUTS_PER_HALF
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
+from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
-    from nfl_manager.game.drive import DrivePlay
+    from nfl_manager.game.drive import DrivePlay, PuntResult
     from nfl_manager.game.matchup import MatchupResult
     from nfl_manager.game.setup import MatchupSetup
     from nfl_manager.interfaces.play import SnapState
@@ -39,11 +40,14 @@ def format_prompt(
         A prompt showing current time, score and call choices.
     """
     quarter_clock = state.seconds_remaining - QUARTER_SECONDS if state.quarter % 2 == 1 else state.seconds_remaining
+    calls = "Rush [r] / Dropback [d]"
+    if state.down == FOURTH_DOWN:
+        calls += " / Punt [p]"
     return (
         f"Q{state.quarter} {quarter_clock // 60}:{quarter_clock % 60:02} · Score {score[0]}-{score[1]} · "
         f"Timeouts {manager_timeouts}-{opponent_timeouts} · "
         f"{down_distance_label(state)} · {field_position_label(state.yardline_100)} · "
-        "Rush [r] / Dropback [d] / Quit [q]: "
+        f"{calls} / Quit [q]: "
     )
 
 
@@ -144,3 +148,14 @@ def format_two_minute_warning(quarter: int) -> str:
         The warning line for the current quarter.
     """
     return f"Two-minute warning, Q{quarter}."
+
+
+def format_punt(owner: str, punt: PuntResult) -> str:
+    """Format a provisional punt and the receiving team's starting spot.
+
+    Returns:
+        A concise punt and field-position summary.
+    """
+    spot = field_position_label(punt.receiving_yardline_100)
+    touchback = "; touchback" if punt.touchback else ""
+    return f"{owner} punts {punt.net_yards} net yards{touchback}. Receiver starts {spot}."

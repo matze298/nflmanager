@@ -6,6 +6,7 @@ import pytest
 
 from nfl_manager.game.drive import INITIAL_STATE, DriveError, DriveSession, play_drive, snap_seed
 from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
+from nfl_manager.rules.kicking import PUNT_NET_YARDS, TOUCHBACK_YARDLINE_100
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
@@ -147,3 +148,36 @@ def test_play_drive_replays_identical_seeded_calls() -> None:
     # THEN state, call, seed and result are identical
     assert first == second
     assert first.complete is False
+
+
+def test_punt_ends_fourth_down_without_sampling_or_adding_net_yards() -> None:
+    """A punt is recorded as a drive event rather than a sampled scrimmage play."""
+    # GIVEN a fourth-down drive at the opponent's 35
+    session = DriveSession(
+        fixed_sampler([]),
+        seed=17,
+        initial_state=SnapState(4, 8, 35, 2, 400, 0),
+    )
+    # WHEN the offense punts
+    punt = session.punt()
+    result = session.finish()
+    # THEN no sampler play or offensive yardage is recorded
+    assert punt.net_yards == PUNT_NET_YARDS
+    assert punt.receiving_yardline_100 == TOUCHBACK_YARDLINE_100
+    assert punt.touchback is True
+    assert result.punt == punt
+    assert result.plays == ()
+    assert result.net_yards == 0
+    assert result.reason == "punt"
+
+
+def test_punt_before_fourth_down_is_rejected_without_using_a_snap() -> None:
+    """Punts cannot consume a play or sampler result before fourth down."""
+    # GIVEN a first-down drive
+    session = DriveSession(fixed_sampler([]), seed=18)
+    # WHEN the offense attempts an early punt
+    # THEN the drive rejects it without sampling
+    with pytest.raises(DriveError, match="only allowed on fourth down"):
+        session.punt()
+    assert session.play_count == 0
+    assert session.state == INITIAL_STATE
