@@ -45,7 +45,10 @@ def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int)
         The archive, model, seed and call history identifying the replay.
     """
     calls = tuple(
-        ReplayPossession(owner=owner, calls=[play.call for play in drive_result.plays])
+        ReplayPossession(
+            owner=owner,
+            calls=[play.call for play in drive_result.plays] + (["punt"] if drive_result.punt is not None else []),
+        )
         for owner, drive_result in result.drives
     )
     return ReplayIdentity(

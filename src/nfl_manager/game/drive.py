@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from nfl_manager.interfaces.play import SnapState
 from nfl_manager.rules.clock import HALF_SECONDS
+from nfl_manager.rules.kicking import PUNT_NET_YARDS, punt_is_touchback, receiving_yardline_100
 from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
@@ -44,6 +45,20 @@ class DrivePlay:
 
 
 @dataclass(frozen=True)
+class PuntResult:
+    """One fixed-distance punt and its receiving spot."""
+
+    state: SnapState
+    net_yards: int
+    receiving_yardline_100: int
+
+    @property
+    def touchback(self) -> bool:
+        """Whether the punt reaches the goal line and becomes a touchback."""
+        return punt_is_touchback(self.state.yardline_100, self.net_yards)
+
+
+@dataclass(frozen=True)
 class DriveResult:
     """A complete or interrupted drive and its recorded play log."""
 
@@ -54,6 +69,7 @@ class DriveResult:
     complete: bool
     offense_points: int
     defense_points: int
+    punt: PuntResult | None = None
 
     @property
     def net_yards(self) -> int:
@@ -75,6 +91,7 @@ class DriveSession:
         self._complete = False
         self._offense_points = 0
         self._defense_points = 0
+        self._punt: PuntResult | None = None
 
     @property
     def state(self) -> SnapState | None:
@@ -143,7 +160,31 @@ class DriveSession:
             complete=self._complete,
             offense_points=self._offense_points,
             defense_points=self._defense_points,
+            punt=self._punt,
         )
+
+    def punt(self) -> PuntResult:
+        """Punt from fourth down and end the possession.
+
+        Returns:
+            The fixed net distance and receiving team's starting field position.
+
+        Raises:
+            DriveError: The drive is over or the offense is not on fourth down.
+        """
+        if self._state is None:
+            message = "The drive has ended; no punt is allowed."
+            raise DriveError(message)
+        if self._state.down != FOURTH_DOWN:
+            message = "A punt is only allowed on fourth down."
+            raise DriveError(message)
+        self._punt = PuntResult(
+            state=self._state,
+            net_yards=PUNT_NET_YARDS,
+            receiving_yardline_100=receiving_yardline_100(self._state.yardline_100),
+        )
+        self._end("punt")
+        return self._punt
 
     def set_timed_next_state(self, state: SnapState) -> DrivePlay:
         """Record the game-adjusted next state without changing the sampled result.

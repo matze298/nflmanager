@@ -16,9 +16,13 @@ at zero without granting a reply possession. Quarter, score and drive state
 continue across quarter boundaries. At halftime the opponent starts Q3 at its
 own 25 as a provisional kickoff. Each half has a two-minute warning and three
 offensive timeouts per team. The manager can pre-commit to a timeout after a
-call when an eligible continuing play would incur the 30-second runoff. The
-opponent spends one when tied or trailing inside two minutes. Defensive
-timeouts, kicking, returns, overtime and end-of-half strategy remain gaps.
+call near the warning when an eligible continuing play would incur the
+30-second runoff. The opponent spends one when tied or trailing inside two
+minutes. The manager can punt on fourth down; the opponent punts on fourth-and-
+two or longer in its own half, except when trailing late in Q4. Punts use a
+fixed 40-yard net distance and are not sampled as scrimmage plays. Defensive
+timeouts, field goals, tries, kickoffs, returns, blocks, overtime and
+end-of-half strategy remain gaps.
 
 ### Deferred calibration
 
@@ -35,7 +39,7 @@ these gaps affect decisions or scoring across possessions.
 
 ## Playable milestones after regulation
 
-1. Add kicking decisions and special teams to the regulation game.
+1. Add field goals, kickoffs and returns to the regulation game.
 2. Introduce team and player differences once league-average games work.
 3. Connect games to the schedule, standings and roster decisions for a season.
 

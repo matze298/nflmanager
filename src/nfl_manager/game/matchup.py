@@ -6,7 +6,8 @@ import random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession
+from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession, PuntResult
+from nfl_manager.game.policies import opponent_should_punt
 from nfl_manager.interfaces.play import SnapResult, SnapState
 from nfl_manager.rules.clock import (
     BETWEEN_PLAY_SECONDS,
@@ -19,6 +20,7 @@ from nfl_manager.rules.clock import (
     between_play_runoff,
     snap_clock_runoff,
 )
+from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
     from nfl_manager.game.interfaces import CallPolicy, OutcomeSampler
@@ -58,15 +60,30 @@ class PlayedSnap:
 
 
 @dataclass(frozen=True)
+class PlayedPunt:
+    """One punt in the order it occurred during a manager turn."""
+
+    owner: str
+    punt: PuntResult
+    seconds_remaining_after: int
+    warning_after: bool = False
+
+
+@dataclass(frozen=True)
 class MatchupTurn:
     """Ordered work and score/clock snapshot produced by one manager decision."""
 
-    plays: tuple[PlayedSnap, ...]
+    events: tuple[PlayedSnap | PlayedPunt, ...]
     completed_drives: tuple[tuple[str, DriveResult], ...]
     manager_score: int
     opponent_score: int
     seconds_remaining: int
     halftime_score: tuple[int, int] | None = None
+
+    @property
+    def plays(self) -> tuple[PlayedSnap, ...]:
+        """Sampled scrimmage plays in the turn."""
+        return tuple(event for event in self.events if isinstance(event, PlayedSnap))
 
 
 class MatchupSession:
@@ -135,7 +152,7 @@ class MatchupSession:
             Ordered sampled plays and the final score/clock snapshot for this turn.
 
         Raises:
-            ValueError: No manager call is available in the current matchup state.
+            ValueError: No call is available, or punt is used before fourth down.
         """
         if self._owner != "Manager" or self._session is None or self._session.state is None:
             message = "No manager call is currently available."
@@ -143,10 +160,18 @@ class MatchupSession:
         first_new_drive = len(self._drives)
         owner = self._owner
         halftime_score = None
-        play, warning, timeout_used = self._advance_clock(
-            self._session.step(call), timeout_after_play=timeout_after_play
-        )
-        played = [PlayedSnap(owner, play, self._seconds_remaining, warning, timeout_used)]
+        if call == "punt":
+            if self._session.state.down != FOURTH_DOWN:
+                message = "A punt is only allowed on fourth down."
+                raise ValueError(message)
+            punt = self._session.punt()
+            warning = self._advance_punt_clock()
+            played: list[PlayedSnap | PlayedPunt] = [PlayedPunt(owner, punt, self._seconds_remaining, warning)]
+        else:
+            play, warning, timeout_used = self._advance_clock(
+                self._session.step(call), timeout_after_play=timeout_after_play
+            )
+            played = [PlayedSnap(owner, play, self._seconds_remaining, warning, timeout_used)]
         if self._seconds_remaining == 0 and self._session.state is not None:
             self._session.end("halftime" if self._half == 1 else "regulation complete")
         if self._session.state is None:
@@ -205,7 +230,16 @@ class MatchupSession:
         result = session.finish()
         self._drives.append((self._owner, result))
         known_state = None
-        if result.plays and result.plays[-1].result["transition"]["possession_changed"]:
+        if result.punt is not None:
+            known_state = SnapState(
+                down=1,
+                yards_to_go=10,
+                yardline_100=result.punt.receiving_yardline_100,
+                quarter=result.punt.state.quarter,
+                seconds_remaining=self._seconds_remaining,
+                score_differential=0,
+            )
+        elif result.plays and result.plays[-1].result["transition"]["possession_changed"]:
             last_play = result.plays[-1]
             record = last_play.result["transition"]["next_state"]
             if last_play.continuation_state is not None:
@@ -238,11 +272,16 @@ class MatchupSession:
         self._owner = "Opponent"
         self._session = self._new_drive()
 
-    def _run_opponent(self, played: list[PlayedSnap]) -> tuple[int, int] | None:
+    def _run_opponent(self, played: list[PlayedSnap | PlayedPunt]) -> tuple[int, int] | None:
         halftime_score = None
         while self._owner == "Opponent" and self._session is not None:
             while self._session is not None and self._session.state is not None:
                 state = self._session.state
+                if opponent_should_punt(state):
+                    punt = self._session.punt()
+                    warning = self._advance_punt_clock()
+                    played.append(PlayedPunt(self._owner, punt, self._seconds_remaining, warning))
+                    break
                 probability = self._policy.dropback_probability(state)
                 call = "dropback" if self._call_rng.random() < probability else "rush"
                 sampled_play = self._session.step(call)
@@ -257,9 +296,19 @@ class MatchupSession:
             if self._half == 1 and self._seconds_remaining == 0 and self._complete:
                 halftime_score = (self._manager_score, self._opponent_score)
                 self._start_second_half()
-            else:
-                return halftime_score
+                continue
+            return halftime_score
         return halftime_score
+
+    def _advance_punt_clock(self) -> bool:
+        """Apply punt clock cost.
+
+        Returns:
+            Whether the punt triggers the two-minute warning.
+        """
+        before = self._seconds_remaining
+        self._seconds_remaining = advance_half_clock(before, SNAP_SECONDS)
+        return self._mark_two_minute_warning(before, self._seconds_remaining)
 
     def _opponent_should_timeout(self, call: str, result: SnapResult) -> bool:
         """Save the clock when the opponent is tied or trailing late in a half.
