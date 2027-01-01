@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from nfl_manager.game.labels import down_distance_label, field_position_label
-from nfl_manager.rules.clock import QUARTER_SECONDS
+from nfl_manager.rules.clock import QUARTER_SECONDS, TIMEOUTS_PER_HALF
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 
 if TYPE_CHECKING:
@@ -27,7 +27,12 @@ def format_intro(seed: int, setup: MatchupSetup) -> str:
     )
 
 
-def format_prompt(state: SnapState, score: tuple[int, int]) -> str:
+def format_prompt(
+    state: SnapState,
+    score: tuple[int, int],
+    manager_timeouts: int = TIMEOUTS_PER_HALF,
+    opponent_timeouts: int = TIMEOUTS_PER_HALF,
+) -> str:
     """Format the manager's next decision prompt.
 
     Returns:
@@ -36,6 +41,7 @@ def format_prompt(state: SnapState, score: tuple[int, int]) -> str:
     quarter_clock = state.seconds_remaining - QUARTER_SECONDS if state.quarter % 2 == 1 else state.seconds_remaining
     return (
         f"Q{state.quarter} {quarter_clock // 60}:{quarter_clock % 60:02} · Score {score[0]}-{score[1]} · "
+        f"Timeouts {manager_timeouts}-{opponent_timeouts} · "
         f"{down_distance_label(state)} · {field_position_label(state.yardline_100)} · "
         "Rush [r] / Dropback [d] / Quit [q]: "
     )
@@ -129,3 +135,12 @@ def format_matchup_result(result: MatchupResult) -> str:
         else ("Manager wins" if result.manager_score > result.opponent_score else "Opponent wins")
     )
     return f"Regulation complete: {outcome}. Manager {result.manager_score} · Opponent {result.opponent_score}."
+
+
+def format_two_minute_warning(quarter: int) -> str:
+    """Format the automatic two-minute warning.
+
+    Returns:
+        The warning line for the current quarter.
+    """
+    return f"Two-minute warning, Q{quarter}."

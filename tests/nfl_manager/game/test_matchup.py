@@ -9,6 +9,7 @@ from nfl_manager.game.matchup import (
 )
 from nfl_manager.game.policies import TrainingCallPolicy
 from nfl_manager.game.presentation import format_matchup_result
+from nfl_manager.game.replay import build_replay_identity, format_replay_identity
 from nfl_manager.game.setup import MatchupSetup
 from nfl_manager.interfaces.play import Outcome, SnapResult, SnapState, StateRecord
 from nfl_manager.rules.clock import (
@@ -16,6 +17,9 @@ from nfl_manager.rules.clock import (
     QUARTER_SECONDS,
     REGULATION_QUARTERS,
     SECOND_HALF_OPENING_QUARTER,
+    SNAP_SECONDS,
+    TIMEOUTS_PER_HALF,
+    TWO_MINUTE_WARNING_SECONDS,
     snap_clock_runoff,
 )
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
@@ -91,6 +95,34 @@ def _record(call: str, *, down: int = 1, distance: int = 10, field: int = 75, sc
         fumble_lost=False,
         touchdown=False,
     )
+
+
+class AlwaysRushPolicy(TrainingCallPolicy):
+    """Use a deterministic rush for automated possession fixtures."""
+
+    @staticmethod
+    def dropback_probability(state: SnapState) -> float:
+        """Return a zero dropback chance for deterministic fixtures."""
+        del state
+        return 0.0
+
+
+class PromptRecorder:
+    """Return scripted console answers while recording each prompt."""
+
+    def __init__(self, answers: tuple[str, ...]) -> None:
+        """Store the answers to return for subsequent prompts."""
+        self._answers = iter(answers)
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str) -> str:
+        """Record one prompt and return its scripted answer.
+
+        Returns:
+            The next scripted answer.
+        """
+        self.prompts.append(prompt)
+        return next(self._answers)
 
 
 def test_matchup_scores_both_sides_without_possession_quota() -> None:
@@ -226,15 +258,16 @@ def test_halftime_opens_q3_for_opponent_and_uses_actual_owner_for_margin() -> No
                 _play_result(points=TOUCHDOWN_POINTS, side="offense"),
             ]
         ),
-        TrainingCallPolicy([]),
+        AlwaysRushPolicy([]),
         seed=15,
     )
+    session._opponent_score = 1  # ruff: ignore[private-member-access] -- keep opponent ahead during Q2 possession.
     session._seconds_remaining = 42  # ruff: ignore[private-member-access] -- leave one opponent snap before halftime.
     # WHEN the manager turns it over and the opponent plays through halftime
     turn = session.step("dropback")
     # THEN Q3 starts on the opponent's own 25, even after its Q2 possession
     assert [played.owner for played in turn.plays] == ["Manager", "Opponent", "Opponent"]
-    assert turn.halftime_score == (0, 0)
+    assert turn.halftime_score == (0, 1)
     assert [owner for owner, _ in turn.completed_drives] == ["Manager", "Opponent", "Opponent"]
     q3_opening = turn.plays[2].play.state
     assert (q3_opening.quarter, q3_opening.seconds_remaining, q3_opening.yardline_100) == (
@@ -243,7 +276,7 @@ def test_halftime_opens_q3_for_opponent_and_uses_actual_owner_for_margin() -> No
         OWN_25_YARDLINE,
     )
     assert session.state is not None
-    assert session.state.score_differential == -TOUCHDOWN_POINTS
+    assert session.state.score_differential == -(TOUCHDOWN_POINTS + 1)
 
 
 def test_console_reports_halftime_in_order_for_both_expiration_paths() -> None:
@@ -255,12 +288,13 @@ def test_console_reports_halftime_in_order_for_both_expiration_paths() -> None:
     )
     for seconds_remaining, outcomes in cases:
         sampler = fixed_sampler(outcomes)
-        policy = TrainingCallPolicy([])
+        policy = AlwaysRushPolicy([])
         session = MatchupSession(sampler, policy, seed=18)
         session._seconds_remaining = seconds_remaining  # ruff: ignore[private-member-access] -- position Q2 expiration.
+        session._opponent_score = 7  # ruff: ignore[private-member-access] -- keep opponent ahead in this chronology fixture.
         session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q2 state.
         setup = MatchupSetup(sampler, policy, 2026, "0" * 64, "test")
-        answers = iter(("d", "q"))
+        answers = iter(("d", "n", "q"))
         lines: list[str] = []
         # WHEN the console plays one call across halftime and then the manager quits
         run_matchup_terminal(
@@ -274,6 +308,150 @@ def test_console_reports_halftime_in_order_for_both_expiration_paths() -> None:
         halftime_index = next(index for index, line in enumerate(lines) if line.startswith("Halftime:"))
         q3_index = next(index for index, line in enumerate(lines) if "Q3 " in line and line.startswith("Play "))
         assert halftime_index < q3_index
+
+
+def test_two_minute_warning_is_announced_once_per_half() -> None:
+    """The warning occurs at 2:00 whether crossed by snap or between-play runoff."""
+    # GIVEN continuing rushes that cross 2:00 through the 30-second runoff
+    session = MatchupSession(
+        fixed_sampler([_play_result(), _play_result(), _play_result()]), TrainingCallPolicy([]), seed=21
+    )
+    session._seconds_remaining = TWO_MINUTE_WARNING_SECONDS + 36  # ruff: ignore[private-member-access] -- cross on runoff.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the first rush crosses the warning and a second one follows
+    first = session.step("rush")
+    second = session.step("rush")
+    # THEN the warning is emitted once at exactly 2:00
+    assert first.plays[0].warning_after is True
+    assert first.plays[0].seconds_remaining_after == TWO_MINUTE_WARNING_SECONDS
+    assert second.plays[0].warning_after is False
+    # GIVEN the second half starts with a fresh warning clock
+    session._start_second_half()  # ruff: ignore[private-member-access] -- apply the halftime reset.
+    session._owner = "Manager"  # ruff: ignore[private-member-access] -- return control for the focused warning test.
+    session._seconds_remaining = TWO_MINUTE_WARNING_SECONDS + 36  # ruff: ignore[private-member-access] -- cross Q4 warning.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
+    # WHEN runoff reaches the second-half warning
+    second_half = session.step("rush")
+    # THEN the warning is announced again in the new half
+    assert second_half.plays[0].warning_after is True
+
+
+def test_snap_crossing_two_minutes_stops_before_charging_timeout_or_runoff() -> None:
+    """A snap that reaches 2:00 triggers the warning without spending a timeout."""
+    # GIVEN a continuing snap with 2:04 remaining and a timeout request
+    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=25)
+    session._seconds_remaining = TWO_MINUTE_WARNING_SECONDS + 4  # ruff: ignore[private-member-access] -- cross on snap.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the six-second snap reaches 2:00
+    turn = session.step("rush", timeout_after_play=True)
+    # THEN the warning stops the clock before runoff and no timeout is charged
+    assert turn.plays[0].warning_after is True
+    assert turn.plays[0].seconds_remaining_after == TWO_MINUTE_WARNING_SECONDS
+    assert turn.plays[0].timeout_used_after is False
+    assert session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF
+
+
+def test_manager_timeout_stops_continuation_runoff_and_is_recorded() -> None:
+    """A selected timeout preserves 30 seconds only for an eligible continuation."""
+    # GIVEN a manager with timeouts and 1:50 remaining
+    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=22)
+    session._seconds_remaining = 110  # ruff: ignore[private-member-access] -- enter late-game clock.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the manager pre-commits to a timeout
+    turn = session.step("rush", timeout_after_play=True)
+    result = session.finish()
+    # THEN the snap costs six seconds, no 30-second runoff applies, and the event is replayable
+    assert turn.seconds_remaining == 110 - SNAP_SECONDS
+    assert session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF - 1
+    assert [(event.owner, event.half, event.seconds_remaining) for event in result.timeouts] == [
+        ("Manager", 1, 110 - SNAP_SECONDS)
+    ]
+    setup = MatchupSetup(session._sampler, session._policy, 2026, "0" * 64, "test")  # ruff: ignore[private-member-access] -- reuse fixed test inputs.
+    replay = format_replay_identity(build_replay_identity(result, setup, 22))
+    assert 'timeouts=[{"owner": "Manager", "half": 1, "seconds_remaining": 104}]' in replay
+
+
+def test_manager_timeout_can_stop_pending_runoff_at_two_minutes_eight_seconds() -> None:
+    """A timeout can preserve clock after a snap just before the warning."""
+    # GIVEN 2:08 remaining before an eligible continuing snap
+    session = MatchupSession(fixed_sampler([_play_result()]), TrainingCallPolicy([]), seed=26)
+    session._seconds_remaining = TWO_MINUTE_WARNING_SECONDS + 8  # ruff: ignore[private-member-access] -- test near warning.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the manager pre-commits to a timeout
+    turn = session.step("rush", timeout_after_play=True)
+    # THEN the snap ends at 2:02 and the 30-second runoff is prevented
+    assert turn.plays[0].seconds_remaining_after == TWO_MINUTE_WARNING_SECONDS + 2
+    assert turn.plays[0].timeout_used_after is True
+
+
+def test_console_offers_timeout_and_renders_timeout_or_warning_after_play() -> None:
+    """The late-game prompt is ordered before the play's timeout or warning event."""
+    # GIVEN one manager snap at 2:08 where yes spends a timeout and at 2:10 where no reaches the warning
+    cases = ((128, "y", "timeout used"), (130, "n", "Two-minute warning, Q2."))
+    for seconds_remaining, timeout_answer, expected_event in cases:
+        sampler = fixed_sampler([_play_result()])
+        policy = AlwaysRushPolicy([])
+        session = MatchupSession(sampler, policy, seed=27)
+        session._seconds_remaining = seconds_remaining  # ruff: ignore[private-member-access] -- position before 2:00.
+        session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+        setup = MatchupSetup(sampler, policy, 2026, "0" * 64, "test")
+        ask = PromptRecorder(("r", timeout_answer, "q"))
+        lines: list[str] = []
+
+        # WHEN the manager calls a rush, answers the timeout prompt, then quits
+        run_matchup_terminal(
+            session,
+            setup,
+            seed=27,
+            ask=ask,
+            write=lines.append,
+        )
+
+        # THEN timeout choice is asked between the call and the next call, and the event follows its play
+        timeout_prompt_index = next(
+            index for index, prompt in enumerate(ask.prompts) if prompt.startswith("Use a timeout")
+        )
+        play_index = next(index for index, line in enumerate(lines) if line.startswith("Play 1:"))
+        event_index = next(index for index, line in enumerate(lines) if expected_event in line)
+        assert timeout_prompt_index == 1
+        assert play_index < event_index
+
+
+def test_timeout_depletion_never_goes_negative_and_resets_at_halftime() -> None:
+    """Timeouts stop at zero and return to three for both teams after halftime."""
+    # GIVEN four manager continuing snaps inside two minutes
+    session = MatchupSession(fixed_sampler([_play_result() for _ in range(4)]), TrainingCallPolicy([]), seed=23)
+    session._seconds_remaining = 100  # ruff: ignore[private-member-access] -- enter late-game clock.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the manager requests a timeout after every snap
+    for _ in range(4):
+        session.step("rush", timeout_after_play=True)
+    # THEN exactly three timeouts are charged and halftime resets both counts
+    assert session.timeouts_remaining("Manager") == 0
+    assert len(session._timeouts) == TIMEOUTS_PER_HALF  # ruff: ignore[private-member-access] -- inspect recorded timeout count.
+    session._start_second_half()  # ruff: ignore[private-member-access] -- exercise the halftime reset.
+    assert session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF
+    assert session.timeouts_remaining("Opponent") == TIMEOUTS_PER_HALF
+
+
+def test_opponent_uses_timeout_when_tied_inside_two_minutes() -> None:
+    """The opponent preserves clock after an eligible snap when tied late."""
+    # GIVEN a manager turnover and an opponent with a continuing rush at 1:34
+    session = MatchupSession(
+        fixed_sampler([_play_result(turnover=True), _play_result(), _play_result(turnover=True)]),
+        AlwaysRushPolicy([]),
+        seed=24,
+    )
+    session._seconds_remaining = 100  # ruff: ignore[private-member-access] -- enter late-game clock.
+    session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed state.
+    # WHEN the opponent's continuing play follows the turnover
+    turn = session.step("dropback")
+    # THEN it uses a timeout only after the eligible opponent play
+    assert [played.owner for played in turn.plays] == ["Manager", "Opponent", "Opponent"]
+    assert session.timeouts_remaining("Opponent") == TIMEOUTS_PER_HALF - 1
+    assert session._timeouts[-1].owner == "Opponent"  # ruff: ignore[private-member-access] -- inspect policy decision.
+    assert turn.plays[1].seconds_remaining_after == 100 - 2 * SNAP_SECONDS
+    assert turn.plays[-1].seconds_remaining_after == 100 - 3 * SNAP_SECONDS
 
 
 def test_q4_last_snap_scores_and_ends_regulation_without_reply() -> None:
@@ -357,8 +535,9 @@ def test_expiration_mid_drive_ends_both_manager_and_cpu_possessions() -> None:
     """Either offense can run out the clock before completing its drive."""
     # GIVEN the manager turns it over with 42 seconds left in Q4 and the CPU rushes
     session = MatchupSession(
-        fixed_sampler([_play_result(turnover=True), _play_result()]), TrainingCallPolicy([]), seed=11
+        fixed_sampler([_play_result(turnover=True), _play_result()]), AlwaysRushPolicy([]), seed=11
     )
+    session._opponent_score = 7  # ruff: ignore[private-member-access] -- prevent an opponent timeout in this expiration fixture.
     session._half = 2  # ruff: ignore[private-member-access] -- place the session in the second half.
     session._seconds_remaining = 42  # ruff: ignore[private-member-access] -- leave one CPU rush before expiration.
     session._session = session._new_drive()  # ruff: ignore[private-member-access] -- refresh timed Q4 state.
@@ -410,7 +589,7 @@ def test_cpu_crosses_late_clock_context_and_scores_stay_relative() -> None:
     # WHEN the turnover launches the CPU possession
     session.step("dropback")
     # THEN the CPU observes clocks on both sides of 120 with its score differential reversed
-    assert [state.seconds_remaining for state in policy.states] == [124, 88]
+    assert [state.seconds_remaining for state in policy.states] == [124, TWO_MINUTE_WARNING_SECONDS]
     assert [state.score_differential for state in policy.states] == [0, 0]
 
 

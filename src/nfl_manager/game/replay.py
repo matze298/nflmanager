@@ -18,6 +18,14 @@ class ReplayPossession(TypedDict):
     calls: list[str]
 
 
+class ReplayTimeout(TypedDict):
+    """One timeout event in a reproducible matchup."""
+
+    owner: str
+    half: int
+    seconds_remaining: int
+
+
 @dataclass(frozen=True)
 class ReplayIdentity:
     """Inputs needed to identify a reproducible matchup replay."""
@@ -27,6 +35,7 @@ class ReplayIdentity:
     model_version: str
     seed: int
     calls: tuple[ReplayPossession, ...]
+    timeouts: tuple[ReplayTimeout, ...]
 
 
 def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int) -> ReplayIdentity:
@@ -45,6 +54,10 @@ def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int)
         model_version=setup.model_version,
         seed=seed,
         calls=calls,
+        timeouts=tuple(
+            ReplayTimeout(owner=event.owner, half=event.half, seconds_remaining=event.seconds_remaining)
+            for event in result.timeouts
+        ),
     )
 
 
@@ -56,5 +69,6 @@ def format_replay_identity(identity: ReplayIdentity) -> str:
     """
     return (
         f"Replay: training_cutoff={identity.training_cutoff}, snapshot_sha256={identity.snapshot_sha256}, "
-        f"model_version={identity.model_version}, seed={identity.seed}, calls={json.dumps(identity.calls)}"
+        f"model_version={identity.model_version}, seed={identity.seed}, calls={json.dumps(identity.calls)}, "
+        f"timeouts={json.dumps(identity.timeouts)}"
     )

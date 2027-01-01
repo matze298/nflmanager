@@ -46,10 +46,18 @@ regulation winner or tie; there is no overtime.
 
 Each snap costs six seconds. Continuing in-bounds rushes, completions, sacks
 and scrambles also use 30 seconds between plays. Incompletions, scores and
-possession changes use only the six-second snap cost. A play crossing the
-quarter boundary or end of the half is clamped to that boundary. These are
-provisional clock assumptions; there is no two-minute warning, timeout use,
-kicking, returns, extra points, overtime or special end-of-half decision. The
+possession changes use only the six-second snap cost. Runoff stops at quarter
+boundaries, half expiration and the automatic two-minute warning in Q2 and Q4.
+Each team gets three offensive timeouts per half; they reset at halftime and
+carry across quarter breaks. After choosing a call inside two minutes, the
+manager can pre-commit to spending a timeout if the snap continues and would
+otherwise take the 30-second runoff. Stopped-clock plays and warning-crossing
+snaps do not use one. The opponent saves timeouts when tied or trailing and
+spends one after an eligible continuing play. Timeouts and their half and clock
+are included in the replay record.
+
+Clock and timeout rules are provisional. Defensive timeouts, kicking, returns,
+extra points, overtime and special end-of-half strategy remain gaps. The
 halftime Q3 opening and 25-yard score restarts stand in for kicks; missing
 recovery spots also restart at own 25. The computer estimates how often to drop
 back from historical calls in similar situations. Score differential is
