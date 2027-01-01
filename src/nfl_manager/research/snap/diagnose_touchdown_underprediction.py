@@ -5,10 +5,14 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from nfl_manager.data.play_config import PlayModelConfig, SnapModelVersion
-from nfl_manager.data.play_interfaces import PlayRecord, SnapState
 from nfl_manager.data.snap.model import WholePlayOutcomeModel, load_play_records
+from nfl_manager.interfaces.play import SnapState
+
+if TYPE_CHECKING:
+    from nfl_manager.data.play_interfaces import PlayRecord
 
 K = 200
 BASELINE_CONFIG = PlayModelConfig(snap_model_version=SnapModelVersion.EXACT_GOAL_LINE)

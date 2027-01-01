@@ -6,20 +6,22 @@ import hashlib
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from nfl_manager.data.play_interfaces import SnapResult, SnapState
-from nfl_manager.data.snap.rules import FOURTH_DOWN
+from nfl_manager.interfaces.play import SnapState
+from nfl_manager.rules.clock import HALF_SECONDS
+from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from nfl_manager.data.snap.model import WholePlayOutcomeModel
+    from nfl_manager.game.interfaces import OutcomeSampler
+    from nfl_manager.interfaces.play import SnapResult
 
 INITIAL_STATE = SnapState(
     down=1,
     yards_to_go=10,
     yardline_100=75,
     quarter=1,
-    seconds_remaining=1800,
+    seconds_remaining=HALF_SECONDS,
     score_differential=0,
 )
 
@@ -62,13 +64,10 @@ class DriveResult:
 class DriveSession:
     """Stateful drive runner that accepts exactly one call per step."""
 
-    def __init__(
-        self, sampler: WholePlayOutcomeModel, *, seed: int, k: int, initial_state: SnapState = INITIAL_STATE
-    ) -> None:
+    def __init__(self, sampler: OutcomeSampler, *, seed: int, initial_state: SnapState = INITIAL_STATE) -> None:
         """Create a drive at the supplied state, defaulting to first and ten on the offense's 25."""
         self._sampler = sampler
         self._seed = seed
-        self._k = k
         self._state: SnapState | None = initial_state
         self._final_state: SnapState | None = None
         self._plays: list[DrivePlay] = []
@@ -104,7 +103,7 @@ class DriveSession:
             raise DriveError(message)
         index = len(self._plays)
         current_seed = snap_seed(self._seed, index)
-        result = self._sampler.sample(self._state, call=call, seed=current_seed, k=self._k)
+        result = self._sampler.sample(self._state, call=call, seed=current_seed)
         play = DrivePlay(index=index, state=self._state, call=call, seed=current_seed, result=result)
         self._plays.append(play)
         transition = result["transition"]
@@ -196,11 +195,10 @@ def snap_seed(drive_seed: int, index: int) -> int:
 
 
 def play_drive(
-    sampler: WholePlayOutcomeModel,
+    sampler: OutcomeSampler,
     *,
     seed: int,
     calls: Iterable[str],
-    k: int,
 ) -> DriveResult:
     """Play one untimed drive using one manager call for each snap.
 
@@ -210,7 +208,7 @@ def play_drive(
     Returns:
         The final drive summary, complete or incomplete.
     """
-    session = DriveSession(sampler, seed=seed, k=k)
+    session = DriveSession(sampler, seed=seed)
     call_iterator: Iterator[str] = iter(calls)
     while session.state is not None:
         try:

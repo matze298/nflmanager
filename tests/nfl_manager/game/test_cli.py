@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from nfl_manager import cli
 from nfl_manager.data.play_interfaces import PlayRecord
-from nfl_manager.game import cli as game_cli
+from nfl_manager.game import setup as game_setup
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,7 +50,7 @@ def test_matchup_cli_reprompts_invalid_input_and_reports_replay_identity(
     source_dir = tmp_path / "pbp"
     source_dir.mkdir()
     (source_dir / "play_by_play_1999.parquet").write_bytes(b"fixture snapshot")
-    monkeypatch.setattr(game_cli, "load_play_records", lambda *_args, **_kwargs: _records())
+    monkeypatch.setattr(game_setup, "load_play_records", lambda *_args, **_kwargs: _records())
     # WHEN invalid input is followed by a rush call
     result = CliRunner().invoke(
         cli.app,
@@ -59,7 +59,7 @@ def test_matchup_cli_reprompts_invalid_input_and_reports_replay_identity(
     )
     # THEN the command prompts again and records the touchdown and replay metadata
     assert result.exit_code == 0, result.output
-    assert "1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]" in result.output
+    assert "Q1 15:00 · Score 0-0 · 1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]" in result.output
     assert "Choose r, d, or q." in result.output
     assert "Matchup incomplete:" in result.output
     assert "training_cutoff=1999" in result.output
@@ -76,7 +76,7 @@ def test_matchup_cli_quit_returns_incomplete_summary(
     source_dir = tmp_path / "pbp"
     source_dir.mkdir()
     (source_dir / "play_by_play_1999.parquet").write_bytes(b"fixture snapshot")
-    monkeypatch.setattr(game_cli, "load_play_records", lambda *_args, **_kwargs: _records())
+    monkeypatch.setattr(game_setup, "load_play_records", lambda *_args, **_kwargs: _records())
     # WHEN the manager quits at the opening prompt
     result = CliRunner().invoke(
         cli.app,
@@ -100,7 +100,7 @@ def test_matchup_cli_eof_returns_incomplete_summary(
     source_dir = tmp_path / "pbp"
     source_dir.mkdir()
     (source_dir / "play_by_play_1999.parquet").write_bytes(b"fixture snapshot")
-    monkeypatch.setattr(game_cli, "load_play_records", lambda *_args, **_kwargs: _records())
+    monkeypatch.setattr(game_setup, "load_play_records", lambda *_args, **_kwargs: _records())
     # WHEN standard input ends at the opening prompt
     result = CliRunner().invoke(
         cli.app,
@@ -123,7 +123,7 @@ def test_matchup_cli_runs_opponent_and_reports_tie(
     source_dir = tmp_path / "pbp"
     source_dir.mkdir()
     (source_dir / "play_by_play_1999.parquet").write_bytes(b"fixture snapshot")
-    monkeypatch.setattr(game_cli, "load_play_records", lambda *_args, **_kwargs: _records())
+    monkeypatch.setattr(game_setup, "load_play_records", lambda *_args, **_kwargs: _records())
     # WHEN one manager call completes a one-possession-per-side matchup
     result = CliRunner().invoke(
         cli.app,
@@ -132,6 +132,11 @@ def test_matchup_cli_runs_opponent_and_reports_tie(
     )
     # THEN the opponent's play, tied result, and replay identity are displayed
     assert result.exit_code == 0, result.output
-    assert "Opponent plays · Score Manager" in result.output
+    assert "Opponent plays:" in result.output
     assert "Matchup incomplete:" in result.output
     assert '"owner": "Opponent"' in result.output
+    manager_play = result.output.index("Play 1:")
+    opponent_header = result.output.index("Opponent plays:")
+    opponent_play = result.output.index("Play 1:", opponent_header)
+    final_score = result.output.index("Score: Manager")
+    assert manager_play < opponent_header < opponent_play < final_score

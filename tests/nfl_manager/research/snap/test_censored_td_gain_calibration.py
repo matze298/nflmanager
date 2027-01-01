@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from nfl_manager.data.play_interfaces import PlayRecord, SnapState
+from nfl_manager.data.play_interfaces import PlayRecord
+from nfl_manager.interfaces.play import SnapState
 from nfl_manager.research.snap import censored_td_gain_calibration as calibration
 
 if TYPE_CHECKING:

@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from nfl_manager.data.play_config import DEFAULT_CONFIG, PlayModelConfig, SnapModelVersion
-from nfl_manager.data.play_interfaces import GameBootstrap, PlayRecord, SnapState
 from nfl_manager.data.snap.kaplan_meier import survival_by_threshold
 from nfl_manager.data.snap.model import GAIN_THRESHOLDS, WholePlayOutcomeModel, load_play_records, paired_game_bootstrap
+from nfl_manager.interfaces.play import SnapState
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from nfl_manager.data.play_interfaces import GameBootstrap, PlayRecord
 
 FIRST_YEAR = DEFAULT_CONFIG.first_season
 VALIDATION_YEARS = DEFAULT_CONFIG.validation_seasons

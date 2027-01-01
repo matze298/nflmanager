@@ -3,61 +3,15 @@
 from __future__ import annotations
 
 import random
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from nfl_manager.data.play_config import DEFAULT_CONFIG
-from nfl_manager.data.play_interfaces import PlayRecord, SnapResult, SnapState
 from nfl_manager.game.drive import INITIAL_STATE, DrivePlay, DriveResult, DriveSession
+from nfl_manager.interfaces.play import SnapState
+from nfl_manager.rules.clock import HALF_SECONDS, QUARTER_SECONDS, advance_half_clock, snap_clock_runoff
 
 if TYPE_CHECKING:
-    from nfl_manager.data.snap.model import WholePlayOutcomeModel
-
-QUARTER_SECONDS = 900
-HALF_SECONDS = 1800
-
-
-class TrainingCallPolicy:
-    """Historical contextual play-call probabilities with down-level shrinkage."""
-
-    def __init__(self, records: list[PlayRecord], *, k: int | None = None) -> None:
-        """Fit call counts from the supplied training records only."""
-        self._down: dict[int, Counter[str]] = defaultdict(Counter)
-        self._context: dict[tuple[int, str, str, str, str], Counter[str]] = defaultdict(Counter)
-        self._global: Counter[str] = Counter()
-        self._k = DEFAULT_CONFIG.call_shrinkage_k if k is None else k
-        for record in records:
-            self._down[record.down][record.call] += 1
-            half = "late" if record.half_seconds_remaining <= DEFAULT_CONFIG.late_half_seconds else "early"
-            score = "trail" if record.score_differential < 0 else "ahead" if record.score_differential > 0 else "tied"
-            key = (
-                record.down,
-                DEFAULT_CONFIG.distance_bin(record.yards_to_go),
-                DEFAULT_CONFIG.field_bin(record.yardline_100),
-                half,
-                score,
-            )
-            self._context[key][record.call] += 1
-            self._global[record.call] += 1
-
-    def dropback_probability(self, state: SnapState) -> float:
-        """Return contextual dropback probability shrunk toward the down rate."""
-        base = self._down[state.down]
-        base_total = sum(base.values())
-        global_total = sum(self._global.values())
-        global_rate = self._global["dropback"] / global_total if global_total else 0.5
-        down_rate = base["dropback"] / base_total if base_total else global_rate
-        half = "late" if state.seconds_remaining <= DEFAULT_CONFIG.late_half_seconds else "early"
-        score = "trail" if state.score_differential < 0 else "ahead" if state.score_differential > 0 else "tied"
-        local = self._context[
-            state.down,
-            DEFAULT_CONFIG.distance_bin(state.yards_to_go),
-            DEFAULT_CONFIG.field_bin(state.yardline_100),
-            half,
-            score,
-        ]
-        return (local["dropback"] + self._k * down_rate) / (sum(local.values()) + self._k)
+    from nfl_manager.game.interfaces import CallPolicy, OutcomeSampler
 
 
 @dataclass(frozen=True)
@@ -72,19 +26,38 @@ class MatchupResult:
     reason: str
 
 
+@dataclass(frozen=True)
+class PlayedSnap:
+    """One sampled snap in the order it occurred during a manager turn."""
+
+    owner: str
+    play: DrivePlay
+    seconds_remaining_after: int
+
+
+@dataclass(frozen=True)
+class MatchupTurn:
+    """Ordered work and score/clock snapshot produced by one manager decision."""
+
+    plays: tuple[PlayedSnap, ...]
+    completed_drives: tuple[tuple[str, DriveResult], ...]
+    manager_score: int
+    opponent_score: int
+    seconds_remaining: int
+
+
 class MatchupSession:
     """Alternate manager and automated possessions through the first half."""
 
     def __init__(
         self,
-        sampler: WholePlayOutcomeModel,
-        policy: TrainingCallPolicy,
+        sampler: OutcomeSampler,
+        policy: CallPolicy,
         *,
         seed: int,
-        k: int,
     ) -> None:
         """Start the manager at own 25 with 30 minutes remaining in the half."""
-        self._sampler, self._policy, self._seed, self._k = sampler, policy, seed, k
+        self._sampler, self._policy, self._seed = sampler, policy, seed
         self._outcome_rng = random.Random(  # ruff: ignore[suspicious-non-cryptographic-random-usage] -- deterministic game replay.
             f"nfl-manager-matchup:outcome:{seed}"
         )
@@ -124,11 +97,11 @@ class MatchupSession:
         """Recorded finished possessions."""
         return tuple(self._drives)
 
-    def step(self, call: str) -> DrivePlay:
+    def step(self, call: str) -> MatchupTurn:
         """Apply one manager call, then run the opponent's response automatically.
 
         Returns:
-            The manager's sampled play.
+            Ordered sampled plays and the final score/clock snapshot for this turn.
 
         Raises:
             ValueError: No manager call is available in the current matchup state.
@@ -136,15 +109,23 @@ class MatchupSession:
         if self._owner != "Manager" or self._session is None or self._session.state is None:
             message = "No manager call is currently available."
             raise ValueError(message)
-        play = self._session.step(call)
-        play = self._advance_clock(play)
+        first_new_drive = len(self._drives)
+        owner = self._owner
+        play = self._advance_clock(self._session.step(call))
+        played = [PlayedSnap(owner, play, self._seconds_remaining)]
         if self._seconds_remaining == 0 and self._session.state is not None:
             self._session.end("halftime")
         if self._session.state is None:
             self._finish_drive()
             if self._complete and self._seconds_remaining > 0:
-                self._run_opponent()
-        return play
+                self._run_opponent(played)
+        return MatchupTurn(
+            tuple(played),
+            tuple(self._drives[first_new_drive:]),
+            self._manager_score,
+            self._opponent_score,
+            self._seconds_remaining,
+        )
 
     def finish(self, reason: str = "manager quit or input ended") -> MatchupResult:
         """Return an incomplete result if the manager stopped mid-possession."""
@@ -174,7 +155,7 @@ class MatchupSession:
             self._seconds_remaining,
             differential,
         )
-        return DriveSession(self._sampler, seed=self._outcome_rng.getrandbits(64), k=self._k, initial_state=state)
+        return DriveSession(self._sampler, seed=self._outcome_rng.getrandbits(64), initial_state=state)
 
     def _finish_drive(self) -> None:
         session = self._session
@@ -208,13 +189,13 @@ class MatchupSession:
         # A known new-possession spot is retained; scores and unknown spots restart at own 25.
         self._session = self._new_drive(len(self._drives), known_state)
 
-    def _run_opponent(self) -> None:
+    def _run_opponent(self, played: list[PlayedSnap]) -> None:
         while self._owner == "Opponent" and self._session is not None and self._session.state is not None:
             state = self._session.state
             probability = self._policy.dropback_probability(state)
             call = "dropback" if self._call_rng.random() < probability else "rush"
-            play = self._session.step(call)
-            self._advance_clock(play)
+            play = self._advance_clock(self._session.step(call))
+            played.append(PlayedSnap(self._owner, play, self._seconds_remaining))
             if self._seconds_remaining == 0 and self._session.state is not None:
                 self._session.end("halftime")
         if self._owner == "Opponent" and self._session is not None:
@@ -228,9 +209,7 @@ class MatchupSession:
         """
         transition = play.result["transition"]
         runoff = snap_clock_runoff(play.call, play.result)
-        remaining = max(0, self._seconds_remaining - runoff)
-        if self._seconds_remaining > QUARTER_SECONDS and remaining < QUARTER_SECONDS:
-            remaining = QUARTER_SECONDS
+        remaining = advance_half_clock(self._seconds_remaining, runoff)
         self._seconds_remaining = remaining
         play = DrivePlay(play.index, play.state, play.call, play.seed, play.result, remaining)
         if self._session is not None:
@@ -249,13 +228,3 @@ class MatchupSession:
             differential,
         )
         return self._session.set_timed_next_state(state)
-
-
-def snap_clock_runoff(call: str, result: SnapResult) -> int:
-    """Return the simplified first-half clock cost for one sampled snap."""
-    transition = result["transition"]
-    outcome = result["outcome"]
-    continuing = not transition["terminal"] and not transition["possession_changed"]
-    if continuing and (call == "rush" or outcome["complete_pass"] or outcome["sack"] or outcome["scramble"]):
-        return 36
-    return 6

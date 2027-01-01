@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from nfl_manager.data.snap.rules import GOAL_LINE
+from nfl_manager.rules.transition import GOAL_LINE
 
 if TYPE_CHECKING:
-    from nfl_manager.data.play_interfaces import SnapState
+    from nfl_manager.interfaces.play import SnapState
 
 ORDINALS = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}
 FIELD_MIDPOINT = GOAL_LINE // 2
