@@ -6,11 +6,13 @@ import pytest
 
 from nfl_manager.data.play_interfaces import PlayRecord
 from nfl_manager.game.console import run_matchup_terminal
+from nfl_manager.game.drive import snap_seed
 from nfl_manager.game.matchup import (
     MatchupSession,
+    PlayedFieldGoal,
     PlayedPunt,
 )
-from nfl_manager.game.policies import TrainingCallPolicy
+from nfl_manager.game.policies import TrainingCallPolicy, opponent_should_attempt_field_goal
 from nfl_manager.game.presentation import format_matchup_result
 from nfl_manager.game.replay import build_replay_identity, format_replay_identity
 from nfl_manager.game.setup import MatchupSetup
@@ -25,7 +27,13 @@ from nfl_manager.rules.clock import (
     TWO_MINUTE_WARNING_SECONDS,
     snap_clock_runoff,
 )
-from nfl_manager.rules.kicking import PUNT_NET_YARDS, TOUCHBACK_YARDLINE_100
+from nfl_manager.rules.kicking import (
+    FIELD_GOAL_MADE_RECEIVING_YARDLINE_100,
+    FIELD_GOAL_SHORT_MAX_YARDS,
+    PUNT_NET_YARDS,
+    TOUCHBACK_YARDLINE_100,
+    field_goal_is_made,
+)
 from nfl_manager.rules.scoring import TOUCHDOWN_POINTS
 from tests.nfl_manager.game.samplers import fixed_sampler
 
@@ -589,6 +597,91 @@ def test_console_offers_punt_only_on_fourth_down_and_prints_receiving_spot() -> 
     # THEN punt is shown as an available call and the receiving spot is printed
     assert "Punt [p]" in prompts[0]
     assert any("Manager punts 40 net yards. Receiver starts own 20." in line for line in lines)
+
+
+def test_manager_field_goal_scores_on_final_snap_and_has_no_reply() -> None:
+    """A made field goal at Q4 expiration counts before regulation ends."""
+    # GIVEN a last-snap attempt whose derived seed makes a 37-yard kick
+    seed = next(candidate for candidate in range(1000) if field_goal_is_made(snap_seed(candidate, 0), 37))
+    session = MatchupSession(fixed_sampler([]), TrainingCallPolicy([]), seed=seed)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    session._seconds_remaining = SNAP_SECONDS  # ruff: ignore[private-member-access] -- leave one final kick.
+    session._session = session._new_drive(SnapState(1, 10, 20, 4, SNAP_SECONDS, 0))  # ruff: ignore[private-member-access] -- set a short kick.
+    # WHEN the manager attempts the field goal with six seconds left
+    turn = session.step("field_goal", timeout_after_play=True)
+    result = session.finish()
+    # THEN the kick scores three, consumes no timeout and starts no reply drive
+    event = turn.events[0]
+    assert isinstance(event, PlayedFieldGoal)
+    assert event.field_goal.made is True
+    assert event.field_goal.receiving_yardline_100 == FIELD_GOAL_MADE_RECEIVING_YARDLINE_100
+    assert turn.seconds_remaining == 0
+    assert (result.manager_score, result.opponent_score) == (3, 0)
+    assert result.reason == "regulation complete"
+    assert [owner for owner, _drive in result.drives] == ["Manager"]
+    assert session.timeouts_remaining("Manager") == TIMEOUTS_PER_HALF
+
+
+def test_opponent_field_goal_policy_obeys_eligibility_and_late_deficit() -> None:
+    """The automated opponent kicks when eligible unless a late deficit demands it."""
+    # GIVEN a supported fourth-down attempt and a late Q4 deficit
+    fourth_down = SnapState(4, 10, 23, 2, 600, 0)
+    late_large_deficit = SnapState(4, 10, 23, 4, TWO_MINUTE_WARNING_SECONDS, -4)
+    late_three_point_deficit = SnapState(4, 10, 23, 4, TWO_MINUTE_WARNING_SECONDS, -3)
+    too_long = SnapState(4, 10, 44, 2, 600, 0)
+    # WHEN the provisional opponent rule is applied
+    # THEN it attempts supported kicks except when down more than three late in Q4
+    assert opponent_should_attempt_field_goal(fourth_down) is True
+    assert opponent_should_attempt_field_goal(late_large_deficit) is False
+    assert opponent_should_attempt_field_goal(late_three_point_deficit) is True
+    assert opponent_should_attempt_field_goal(too_long) is False
+
+
+def test_cpu_field_goal_is_explicit_and_enters_replay_history() -> None:
+    """The opponent's field-goal choice is recorded without sampler play data."""
+    # GIVEN a manager turnover that leaves the opponent in field-goal range on fourth down
+    opponent_kick = SnapState(4, 10, 23, 2, 600, 0)
+    sampler = fixed_sampler([_play_result(turnover=True, next_state=opponent_kick)])
+    session = MatchupSession(sampler, TrainingCallPolicy([]), seed=44)
+    # WHEN the automated opponent responds
+    turn = session.step("dropback")
+    result = session.finish()
+    # THEN it records a field goal separately and includes the call in replay
+    kick = next(event for event in turn.events if isinstance(event, PlayedFieldGoal))
+    assert kick.owner == "Opponent"
+    assert kick.field_goal.attempt_distance_yards == FIELD_GOAL_SHORT_MAX_YARDS + 1
+    assert result.drives[-2][1].field_goal == kick.field_goal
+    setup = MatchupSetup(sampler, TrainingCallPolicy([]), 2026, "0" * 64, "test")
+    replay = build_replay_identity(result, setup, 44)
+    assert replay.calls[-2]["calls"] == ["field_goal"]
+    assert replay.field_goals[-1]["made"] == kick.field_goal.made
+    assert replay.field_goals[-1]["attempt_distance_yards"] == FIELD_GOAL_SHORT_MAX_YARDS + 1
+
+
+def test_console_exposes_short_clock_field_goal_and_skips_timeout_prompt() -> None:
+    """The CLI offers a late-half kick without asking for a timeout decision."""
+    # GIVEN six seconds left on first down and a possible short attempt
+    sampler = fixed_sampler([])
+    policy = TrainingCallPolicy([])
+    session = MatchupSession(sampler, policy, seed=45)
+    session._half = 2  # ruff: ignore[private-member-access] -- place the game in Q4.
+    session._seconds_remaining = SNAP_SECONDS  # ruff: ignore[private-member-access] -- enter final six seconds.
+    session._session = session._new_drive(SnapState(1, 10, 20, 4, SNAP_SECONDS, 0))  # ruff: ignore[private-member-access] -- set short kick.
+    setup = MatchupSetup(sampler, policy, 2026, "0" * 64, "test")
+    prompts: list[str] = []
+    lines: list[str] = []
+    # WHEN the manager chooses a field goal
+    run_matchup_terminal(
+        session,
+        setup,
+        seed=45,
+        ask=lambda prompt: (prompts.append(prompt), "f")[1],
+        write=lines.append,
+    )
+    # THEN it sees the distance, no timeout prompt is made, and the result is printed
+    assert "Field goal [f] (37 yd)" in prompts[0]
+    assert not any(prompt.startswith("Use a timeout") for prompt in prompts)
+    assert any("Manager field goal from 37 yards:" in line for line in lines)
 
 
 def test_q4_last_snap_scores_and_ends_regulation_without_reply() -> None:

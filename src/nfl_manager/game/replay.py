@@ -26,6 +26,16 @@ class ReplayTimeout(TypedDict):
     seconds_remaining: int
 
 
+class ReplayFieldGoal(TypedDict):
+    """One field-goal attempt and recorded outcome in a reproducible matchup."""
+
+    owner: str
+    attempt_distance_yards: int
+    made: bool
+    seed: int
+    receiving_yardline_100: int
+
+
 @dataclass(frozen=True)
 class ReplayIdentity:
     """Inputs needed to identify a reproducible matchup replay."""
@@ -36,6 +46,7 @@ class ReplayIdentity:
     seed: int
     calls: tuple[ReplayPossession, ...]
     timeouts: tuple[ReplayTimeout, ...]
+    field_goals: tuple[ReplayFieldGoal, ...]
 
 
 def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int) -> ReplayIdentity:
@@ -47,7 +58,9 @@ def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int)
     calls = tuple(
         ReplayPossession(
             owner=owner,
-            calls=[play.call for play in drive_result.plays] + (["punt"] if drive_result.punt is not None else []),
+            calls=[play.call for play in drive_result.plays]
+            + (["punt"] if drive_result.punt is not None else [])
+            + (["field_goal"] if drive_result.field_goal is not None else []),
         )
         for owner, drive_result in result.drives
     )
@@ -61,6 +74,17 @@ def build_replay_identity(result: MatchupResult, setup: MatchupSetup, seed: int)
             ReplayTimeout(owner=event.owner, half=event.half, seconds_remaining=event.seconds_remaining)
             for event in result.timeouts
         ),
+        field_goals=tuple(
+            ReplayFieldGoal(
+                owner=owner,
+                attempt_distance_yards=drive_result.field_goal.attempt_distance_yards,
+                made=drive_result.field_goal.made,
+                seed=drive_result.field_goal.seed,
+                receiving_yardline_100=drive_result.field_goal.receiving_yardline_100,
+            )
+            for owner, drive_result in result.drives
+            if drive_result.field_goal is not None
+        ),
     )
 
 
@@ -73,5 +97,5 @@ def format_replay_identity(identity: ReplayIdentity) -> str:
     return (
         f"Replay: training_cutoff={identity.training_cutoff}, snapshot_sha256={identity.snapshot_sha256}, "
         f"model_version={identity.model_version}, seed={identity.seed}, calls={json.dumps(identity.calls)}, "
-        f"timeouts={json.dumps(identity.timeouts)}"
+        f"timeouts={json.dumps(identity.timeouts)}, field_goals={json.dumps(identity.field_goals)}"
     )

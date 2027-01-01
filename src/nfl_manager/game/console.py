@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from nfl_manager.game.matchup import PlayedPunt
+from nfl_manager.game.matchup import PlayedFieldGoal, PlayedPunt
 from nfl_manager.game.presentation import (
     format_drive_end,
+    format_field_goal,
     format_halftime,
     format_intro,
     format_matchup_result,
@@ -25,6 +26,7 @@ from nfl_manager.rules.clock import (
     SNAP_SECONDS,
     TWO_MINUTE_WARNING_SECONDS,
 )
+from nfl_manager.rules.kicking import field_goal_is_available
 from nfl_manager.rules.transition import FOURTH_DOWN
 
 if TYPE_CHECKING:
@@ -71,11 +73,18 @@ def run_matchup_terminal(
         allowed = {"r", "rush", "d", "dropback"}
         if state.down == FOURTH_DOWN:
             allowed.add("p")
+        can_attempt_field_goal = field_goal_is_available(state.yardline_100, state.down, state.seconds_remaining)
+        if can_attempt_field_goal:
+            allowed.add("f")
         if answer not in allowed:
-            write("Choose r, d, or q; punt [p] is available only on fourth down.")
+            write("Choose r, d or q; punt [p] is only on fourth down, field goal [f] is shown when available.")
             continue
         if answer == "p":
             turn = session.step("punt")
+            shown_score = _write_turn(turn, shown_score, write)
+            continue
+        if answer == "f":
+            turn = session.step("field_goal")
             shown_score = _write_turn(turn, shown_score, write)
             continue
         timeout_after_play = False
@@ -92,7 +101,9 @@ def run_matchup_terminal(
     return result
 
 
-def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable[[str], None]) -> tuple[int, int]:
+def _write_turn(  # ruff: ignore[complex-structure] -- orders scrimmage, punt and field-goal events.
+    turn: MatchupTurn, shown_score: tuple[int, int], write: Callable[[str], None]
+) -> tuple[int, int]:
     """Render the plays, drive endings and final score from one turn.
 
     Returns:
@@ -103,7 +114,10 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
     prior_owner: str | None = None
     prior_quarter: int | None = None
     for played in turn.events:
-        state = played.punt.state if isinstance(played, PlayedPunt) else played.play.state
+        if isinstance(played, PlayedPunt | PlayedFieldGoal):
+            state = played.punt.state if isinstance(played, PlayedPunt) else played.field_goal.state
+        else:
+            state = played.play.state
         _write_turn_boundary(
             prior_owner,
             played.owner,
@@ -118,6 +132,10 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
             opponent_header_shown = True
         if isinstance(played, PlayedPunt):
             write(format_punt(played.owner, played.punt))
+            if played.warning_after:
+                write(format_two_minute_warning(state.quarter))
+        elif isinstance(played, PlayedFieldGoal):
+            write(format_field_goal(played.owner, played.field_goal))
             if played.warning_after:
                 write(format_two_minute_warning(state.quarter))
         else:

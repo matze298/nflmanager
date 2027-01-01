@@ -20,9 +20,11 @@ call near the warning when an eligible continuing play would incur the
 30-second runoff. The opponent spends one when tied or trailing inside two
 minutes. The manager can punt on fourth down; the opponent punts on fourth-and-
 two or longer in its own half, except when trailing late in Q4. Punts use a
-fixed 40-yard net distance and are not sampled as scrimmage plays. Defensive
-timeouts, field goals, tries, kickoffs, returns, blocks, overtime and
-end-of-half strategy remain gaps.
+fixed 40-yard net distance and are not sampled as scrimmage plays. Field goals
+are available on fourth down or in the last six seconds of a half, up to 60
+yards. Their provisional make rates use three distance bands; makes score three
+and misses hand off at the kick spot or the receiving 20. Defensive timeouts,
+tries, kickoffs, returns, blocks, overtime and end-of-half strategy remain gaps.
 
 ### Deferred calibration
 
@@ -39,7 +41,7 @@ these gaps affect decisions or scoring across possessions.
 
 ## Playable milestones after regulation
 
-1. Add field goals, kickoffs and returns to the regulation game.
+1. Add kickoffs and returns to the regulation game.
 2. Introduce team and player differences once league-average games work.
 3. Connect games to the schedule, standings and roster decisions for a season.
 

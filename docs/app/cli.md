@@ -23,7 +23,9 @@ After [downloading the play archive](play-data.md), run a timed regulation game
 between league-average teams. You start at your own 25, first-and-10, at 0–0.
 Enter `r` for a rush or `d` for a dropback. Watch the computer's response
 after your drive. On fourth down, enter `p` to punt; the computer punts from its
-own half on fourth-and-two or longer unless it trails late in Q4.
+own half on fourth-and-two or longer unless it trails late in Q4. A field-goal
+choice appears on fourth down or in the final six seconds of a half, when the
+attempt is 60 yards or shorter.
 
 ```console
 uv run nflmanager play matchup --seed 42
@@ -45,22 +47,26 @@ regulation winner or tie; there is no overtime.
 | Failed fourth down | None | Where the play ended, viewed from the new offense |
 | Interception or lost fumble | None | Recovery spot if known, otherwise the new offense's 25 |
 | Punt | None | Fixed 40-yard net spot, with a touchback to the receiving 20 if it reaches the goal line |
+| Field goal made | Three to the offense | New offense's 25 |
+| Field goal missed | None | Kick spot or receiving 20, whichever is closer to the receiver's goal |
 
 Each snap costs six seconds. Continuing in-bounds rushes, completions, sacks
-and scrambles also use 30 seconds between plays. Incompletions, scores and
-possession changes and punts use only the six-second snap cost. Runoff stops at quarter
-boundaries, half expiration and the automatic two-minute warning in Q2 and Q4.
+and scrambles also use 30 seconds between plays. Incompletions, scores,
+possession changes and kicks use only the six-second snap cost. Runoff stops at
+quarter boundaries, half expiration and the automatic two-minute warning in Q2 and Q4.
 Each team gets three offensive timeouts per half; they reset at halftime and
 carry across quarter breaks. Near the warning, the manager can pre-commit to
 spending a timeout if the snap continues and would otherwise take the 30-second
-runoff. Punts do not offer a timeout choice. Stopped-clock plays and
+runoff. Kicks do not offer a timeout choice. Stopped-clock plays and
 warning-crossing snaps do not use one. The opponent saves timeouts when tied or
 trailing and spends one after an eligible continuing play. Timeouts and their
 half and clock are included in the replay record.
 
-Clock and timeout rules are provisional. Punt distance is fixed at 40 net
-yards. Defensive timeouts, field goals, tries, kickoffs, returns, blocks,
-overtime and special end-of-half strategy remain gaps. The halftime Q3 opening
+Clock and kicking rules are provisional. Punt distance is fixed at 40 net
+yards. Field-goal attempt distance is `yardline_100 + 17`; makes use provisional
+95% / 80% / 60% bands for up to 39 / 40–49 / 50–60 yards. Defensive timeouts,
+tries, kickoffs, returns, blocks, overtime and special end-of-half strategy
+remain gaps. The halftime Q3 opening
 and 25-yard score restarts stand in for kicks; missing recovery spots also
 restart at own 25. The computer estimates how often to drop back from
 historical calls in similar situations. Score differential is relative to the

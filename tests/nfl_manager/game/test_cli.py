@@ -62,7 +62,7 @@ def test_matchup_cli_reprompts_invalid_input_and_reports_replay_identity(
     assert (
         "Q1 15:00 · Score 0-0 · Timeouts 3-3 · 1st & 10 · own 25 · Rush [r] / Dropback [d] / Quit [q]"
     ) in result.output
-    assert "Choose r, d, or q; punt [p] is available only on fourth down." in result.output
+    assert "punt [p] is only on fourth down, field goal [f] is shown when available." in result.output
     assert "Matchup incomplete:" in result.output
     assert "training_cutoff=1999" in result.output
     assert "model_version=whole-play-hierarchical-v3-censored-td-gain" in result.output
