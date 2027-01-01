@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from nfl_manager.game.presentation import (
     format_drive_end,
+    format_halftime,
     format_intro,
     format_matchup_result,
     format_play,
@@ -14,6 +15,7 @@ from nfl_manager.game.presentation import (
     format_score,
 )
 from nfl_manager.game.replay import build_replay_identity, format_replay_identity
+from nfl_manager.rules.clock import FIRST_HALF_FINAL_QUARTER, SECOND_HALF_OPENING_QUARTER
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,21 +66,39 @@ def _write_turn(turn: MatchupTurn, shown_score: tuple[int, int], write: Callable
         The score snapshot emitted for this turn.
     """
     opponent_header_shown = False
-    drive_end = {owner: drive_result.reason for owner, drive_result in turn.completed_drives}
+    drive_end = [(owner, drive_result.reason) for owner, drive_result in turn.completed_drives]
     prior_owner: str | None = None
+    prior_quarter: int | None = None
     for played in turn.plays:
-        if prior_owner is not None and played.owner != prior_owner and prior_owner in drive_end:
-            write(format_drive_end(prior_owner, drive_end.pop(prior_owner)))
+        if (
+            prior_quarter == FIRST_HALF_FINAL_QUARTER
+            and played.play.state.quarter == SECOND_HALF_OPENING_QUARTER
+            and turn.halftime_score is not None
+        ):
+            if prior_owner is not None:
+                _write_next_drive_end(prior_owner, drive_end, write)
+            write(format_halftime(*turn.halftime_score))
+        elif prior_owner is not None and played.owner != prior_owner:
+            _write_next_drive_end(prior_owner, drive_end, write)
         if played.owner == "Opponent" and not opponent_header_shown:
             write("Opponent plays:")
             opponent_header_shown = True
         write(format_play(played.play, played.seconds_remaining_after))
         prior_owner = played.owner
-    if prior_owner is not None and prior_owner in drive_end:
-        write(format_drive_end(prior_owner, drive_end.pop(prior_owner)))
-    for owner, reason in drive_end.items():
+        prior_quarter = played.play.state.quarter
+    if prior_owner is not None:
+        _write_next_drive_end(prior_owner, drive_end, write)
+    for owner, reason in drive_end:
         write(format_drive_end(owner, reason))
     score = (turn.manager_score, turn.opponent_score)
     if score != shown_score:
         write(format_score(*score))
     return score
+
+
+def _write_next_drive_end(owner: str, drive_ends: list[tuple[str, str]], write: Callable[[str], None]) -> None:
+    """Print and remove the earliest pending drive end for an owner."""
+    for index, (drive_owner, _reason) in enumerate(drive_ends):
+        if drive_owner == owner:
+            write(format_drive_end(*drive_ends.pop(index)))
+            return

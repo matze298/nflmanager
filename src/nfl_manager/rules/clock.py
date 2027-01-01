@@ -1,4 +1,4 @@
-"""Provisional timed-half clock rules."""
+"""Provisional regulation clock rules."""
 
 from typing import TYPE_CHECKING
 
@@ -7,12 +7,15 @@ if TYPE_CHECKING:
 
 QUARTER_SECONDS = 900
 HALF_SECONDS = 2 * QUARTER_SECONDS
+FIRST_HALF_FINAL_QUARTER = 2
+SECOND_HALF_OPENING_QUARTER = 3
+REGULATION_QUARTERS = 4
 SNAP_SECONDS = 6
 BETWEEN_PLAY_SECONDS = 30
 
 
 def snap_clock_runoff(call: str, result: SnapResult) -> int:
-    """Return the simplified first-half clock cost for one sampled snap.
+    """Return the simplified game-clock cost for one sampled snap.
 
     Returns:
         Six seconds plus the 30-second continuation runoff when applicable.
